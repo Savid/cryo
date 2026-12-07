@@ -39,6 +39,7 @@ define_datatypes!(
     NonceDiffs,
     NonceReads,
     Nonces,
+    Receipts,
     Slots,
     StorageDiffs,
     StorageReads,
@@ -46,6 +47,7 @@ define_datatypes!(
     TraceCalls,
     Transactions,
     VmTraces,
+    Withdrawals,
 );
 
 impl Datatype {

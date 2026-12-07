@@ -1,12 +1,12 @@
 use crate::*;
 use alloy::{
     consensus::{Transaction as ConsensusTransaction, TxEip8141, TxEnvelope, Typed2718},
-    eips::eip2718::Encodable2718,
+    eips::{eip2718::Encodable2718, eip7702::SignedAuthorization},
     network::{
         AnyRpcBlock, AnyRpcTransaction, AnyTransactionReceipt, AnyTxEnvelope, ReceiptResponse,
         TransactionResponse,
     },
-    primitives::{Address, Bytes, TxKind, U128, U256},
+    primitives::{Address, B256, Bytes, TxKind, U128, U256},
     rpc::types::{BlockTransactions, BlockTransactionsKind},
     serde::OtherFields,
 };
@@ -31,6 +31,10 @@ pub struct Transactions {
     transaction_type: Vec<u32>,
     max_priority_fee_per_gas: Vec<Option<u64>>,
     max_fee_per_gas: Vec<Option<u64>>,
+    max_fee_per_blob_gas: Vec<Option<u64>>,
+    blob_versioned_hashes: Vec<Option<Vec<u8>>>,
+    n_authorizations: Vec<Option<u32>>,
+    authorization_list: Vec<Option<String>>,
     success: Vec<bool>,
     n_input_bytes: Vec<u32>,
     n_input_zero_bytes: Vec<u32>,
@@ -259,6 +263,23 @@ pub(crate) fn process_transaction(
     store!(schema, columns, transaction_type, tx.ty() as u32);
     store!(schema, columns, max_fee_per_gas, view.max_fee_per_gas());
     store!(schema, columns, max_priority_fee_per_gas, view.max_priority_fee_per_gas());
+    store!(schema, columns, max_fee_per_blob_gas, view.max_fee_per_blob_gas());
+    store!(schema, columns, blob_versioned_hashes, view.blob_versioned_hashes());
+    let authorizations = view.authorizations();
+    store!(
+        schema,
+        columns,
+        n_authorizations,
+        authorizations.as_ref().map(|authorizations| authorizations.len() as u32)
+    );
+    store!(
+        schema,
+        columns,
+        authorization_list,
+        authorizations
+            .as_ref()
+            .and_then(|authorizations| serde_json::to_string(authorizations).ok())
+    );
     store!(schema, columns, timestamp, timestamp);
     store!(schema, columns, block_hash, tx.block_hash.unwrap_or_default().to_vec());
 
@@ -375,6 +396,41 @@ impl<'a> TransactionView<'a> {
             }
             Self::Frame(frame) => frame.max_priority_fee_per_gas().map(|value| value as u64),
             Self::Unknown(fields) => quantity(fields, "maxPriorityFeePerGas"),
+        }
+    }
+
+    fn max_fee_per_blob_gas(&self) -> Option<u64> {
+        match self {
+            Self::Ethereum(envelope) => {
+                (*envelope).max_fee_per_blob_gas().and_then(|value| u64::try_from(value).ok())
+            }
+            // an EIP-8141 transaction funds its blobs out of one fee budget, signing no blob cap
+            Self::Frame(_) => None,
+            Self::Unknown(fields) => quantity(fields, "maxFeePerBlobGas"),
+        }
+    }
+
+    fn blob_versioned_hashes(&self) -> Option<Vec<u8>> {
+        let hashes = match self {
+            Self::Ethereum(envelope) => (*envelope).blob_versioned_hashes()?.to_vec(),
+            Self::Frame(frame) => frame.blob_versioned_hashes.clone(),
+            Self::Unknown(fields) => {
+                fields.get_deserialized::<Vec<B256>>("blobVersionedHashes").and_then(Result::ok)?
+            }
+        };
+        if hashes.is_empty() {
+            return None
+        }
+        Some(hashes.iter().flat_map(|hash| hash.to_vec()).collect())
+    }
+
+    fn authorizations(&self) -> Option<Vec<SignedAuthorization>> {
+        match self {
+            Self::Ethereum(envelope) => (*envelope).authorization_list().map(<[_]>::to_vec),
+            Self::Frame(_) => None,
+            Self::Unknown(fields) => fields
+                .get_deserialized::<Vec<SignedAuthorization>>("authorizationList")
+                .and_then(Result::ok),
         }
     }
 
@@ -497,6 +553,63 @@ mod tests {
         "maxFeePerGas": "0x3b9aca00",
         "maxPriorityFeePerGas": "0x3b9ac9ff",
         "accessList": [],
+        "r": "0x1",
+        "s": "0x2",
+        "yParity": "0x1",
+        "hash": "0xfb121a2fc6a6a44879e3e8d9ef6ad51295036d996b838c8ccc5f5f5df649ebc5",
+        "blockHash": "0xb8488c9272c547c45e63ea76cc2d1c927c8f888e2721f790b14db996b6cc6aca",
+        "blockNumber": "0x2000000",
+        "transactionIndex": "0x1"
+    }"#;
+
+    const BLOB: &str = r#"{
+        "type": "0x3",
+        "chainId": "0x1",
+        "from": "0x14a730f64980003df6f82f70c6083cf31e25b5e7",
+        "to": "0xf1daa8021ebb6e4bd8baee3da1ef4e8a61ae93d4",
+        "value": "0x0",
+        "gas": "0x5208",
+        "input": "0x",
+        "nonce": "0x1",
+        "maxFeePerGas": "0x3b9aca00",
+        "maxPriorityFeePerGas": "0x1",
+        "maxFeePerBlobGas": "0x2540be400",
+        "blobVersionedHashes": [
+            "0x0100000000000000000000000000000000000000000000000000000000000001",
+            "0x0100000000000000000000000000000000000000000000000000000000000002"
+        ],
+        "accessList": [],
+        "r": "0x1",
+        "s": "0x2",
+        "yParity": "0x1",
+        "hash": "0xfb121a2fc6a6a44879e3e8d9ef6ad51295036d996b838c8ccc5f5f5df649ebc5",
+        "blockHash": "0xb8488c9272c547c45e63ea76cc2d1c927c8f888e2721f790b14db996b6cc6aca",
+        "blockNumber": "0x2000000",
+        "transactionIndex": "0x1"
+    }"#;
+
+    const SET_CODE: &str = r#"{
+        "type": "0x4",
+        "chainId": "0x1",
+        "from": "0x14a730f64980003df6f82f70c6083cf31e25b5e7",
+        "to": "0xf1daa8021ebb6e4bd8baee3da1ef4e8a61ae93d4",
+        "value": "0x0",
+        "gas": "0x5208",
+        "input": "0x",
+        "nonce": "0x1",
+        "maxFeePerGas": "0x3b9aca00",
+        "maxPriorityFeePerGas": "0x1",
+        "accessList": [],
+        "authorizationList": [
+            {
+                "chainId": "0x1",
+                "address": "0x4200000000000000000000000000000000000015",
+                "nonce": "0x7",
+                "yParity": "0x1",
+                "r": "0x3",
+                "s": "0x4"
+            }
+        ],
         "r": "0x1",
         "s": "0x2",
         "yParity": "0x1",
@@ -629,6 +742,71 @@ mod tests {
         assert_eq!(columns.v, vec![Some(true)]);
         // the base fee plus the lower of the priority cap and what is left under the fee cap
         assert_eq!(columns.gas_price, vec![Some(1_000_000_000)]);
+        assert_eq!(columns.max_fee_per_blob_gas, vec![None]);
+        assert_eq!(columns.blob_versioned_hashes, vec![None]);
+        assert_eq!(columns.n_authorizations, vec![None]);
+        assert_eq!(columns.authorization_list, vec![None]);
+    }
+
+    #[test]
+    fn a_blob_transaction_keeps_its_blob_cap_and_every_versioned_hash() {
+        let columns = collect(BLOB, Some(receipt("0x3b9aca00")));
+
+        assert_eq!(columns.max_fee_per_blob_gas, vec![Some(10_000_000_000)]);
+        assert_eq!(
+            columns.blob_versioned_hashes[0].as_deref().map(alloy::hex::encode),
+            Some(
+                "0100000000000000000000000000000000000000000000000000000000000001\
+                 0100000000000000000000000000000000000000000000000000000000000002"
+                    .to_string()
+            )
+        );
+        assert_eq!(columns.n_authorizations, vec![None]);
+    }
+
+    #[test]
+    fn a_set_code_transaction_keeps_the_authorizations_it_signed() {
+        let columns = collect(SET_CODE, Some(receipt("0x3b9aca00")));
+
+        assert_eq!(columns.n_authorizations, vec![Some(1)]);
+        let authorizations: serde_json::Value =
+            serde_json::from_str(columns.authorization_list[0].as_deref().unwrap()).unwrap();
+        assert_eq!(
+            authorizations,
+            serde_json::json!([{
+                "chainId": "0x1",
+                "address": "0x4200000000000000000000000000000000000015",
+                "nonce": "0x7",
+                "yParity": "0x1",
+                "r": "0x3",
+                "s": "0x4"
+            }])
+        );
+        assert_eq!(columns.max_fee_per_blob_gas, vec![None]);
+        assert_eq!(columns.blob_versioned_hashes, vec![None]);
+    }
+
+    #[test]
+    fn a_transaction_of_an_unknown_type_reads_its_blob_fields_from_json() {
+        let deposit: serde_json::Value = serde_json::from_str(DEPOSIT).unwrap();
+        let mut deposit = deposit;
+        let object = deposit.as_object_mut().unwrap();
+        object.insert("maxFeePerBlobGas".into(), "0x2540be400".into());
+        object.insert(
+            "blobVersionedHashes".into(),
+            serde_json::json!([
+                "0x0100000000000000000000000000000000000000000000000000000000000003"
+            ]),
+        );
+
+        let columns = collect(&deposit.to_string(), Some(receipt("0x0")));
+
+        assert_eq!(columns.max_fee_per_blob_gas, vec![Some(10_000_000_000)]);
+        assert_eq!(
+            columns.blob_versioned_hashes[0].as_deref().map(alloy::hex::encode),
+            Some("0100000000000000000000000000000000000000000000000000000000000003".to_string())
+        );
+        assert_eq!(columns.n_authorizations, vec![None]);
     }
 
     // a frame transaction calls one target per frame, so it has no single recipient

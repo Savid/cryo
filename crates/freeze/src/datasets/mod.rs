@@ -71,6 +71,8 @@ pub mod nonce_diffs;
 pub mod nonce_reads;
 /// nonces
 pub mod nonces;
+/// receipts
+pub mod receipts;
 /// slots
 pub mod slots;
 /// storage diffs
@@ -85,6 +87,8 @@ pub mod traces;
 pub mod transactions;
 /// vm traces
 pub mod vm_traces;
+/// withdrawals
+pub mod withdrawals;
 
 pub use address_appearances::*;
 pub use bal_accounts::*;
@@ -122,6 +126,7 @@ pub use native_transfers::*;
 pub use nonce_diffs::*;
 pub use nonce_reads::*;
 pub use nonces::*;
+pub use receipts::*;
 pub use slots::*;
 pub use storage_diffs::*;
 pub use storage_reads::*;
@@ -129,3 +134,4 @@ pub use trace_calls::*;
 pub use traces::*;
 pub use transactions::*;
 pub use vm_traces::*;
+pub use withdrawals::*;
