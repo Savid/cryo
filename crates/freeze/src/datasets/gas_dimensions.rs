@@ -1,6 +1,6 @@
 use crate::*;
 use alloy::{
-    primitives::U256,
+    primitives::{TxHash, U256},
     rpc::types::trace::geth::{CallConfig, CallFrame},
 };
 use polars::prelude::*;
@@ -13,11 +13,11 @@ pub struct GasDimensions {
     block_number: Vec<Option<u32>>,
     transaction_index: Vec<u32>,
     transaction_hash: Vec<Option<Vec<u8>>>,
-    gas_used: Vec<U256>,
-    execution_gas_used: Vec<Option<U256>>,
-    state_gas_used: Vec<Option<U256>>,
-    gas_refund: Vec<Option<U256>>,
-    state_gas_refund: Vec<Option<U256>>,
+    gas_used: Vec<Option<u64>>,
+    execution_gas_used: Vec<Option<u64>>,
+    state_gas_used: Vec<Option<u64>>,
+    gas_refund: Vec<Option<u64>>,
+    state_gas_refund: Vec<Option<u64>>,
     chain_id: Vec<u64>,
 }
 
@@ -28,21 +28,25 @@ impl Dataset for GasDimensions {
     }
 }
 
+/// the top-level call frame of each transaction traced, with the index of the first of them
+pub(crate) type GasDimensionsResponse = (Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>, u32);
+
 #[async_trait::async_trait]
 impl CollectByBlock for GasDimensions {
-    type Response = (Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>);
+    type Response = GasDimensionsResponse;
 
     async fn extract(request: Params, source: Arc<Source>, query: Arc<Query>) -> R<Self::Response> {
         let schema = query.schemas.get_schema(&Datatype::GasDimensions)?;
         let include_transaction = schema.has_column("transaction_hash");
         let block_number = request.block_number()? as u32;
-        source
+        let (block, transactions, frames) = source
             .geth_debug_trace_block_calls(
                 block_number,
                 include_transaction,
                 CallConfig::default().only_top_call(),
             )
-            .await
+            .await?;
+        Ok((block, transactions, frames, 0))
     }
 
     fn transform(response: Self::Response, columns: &mut Self, query: &Arc<Query>) -> R<()> {
@@ -52,18 +56,37 @@ impl CollectByBlock for GasDimensions {
 
 #[async_trait::async_trait]
 impl CollectByTransaction for GasDimensions {
-    type Response = (Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>);
+    type Response = GasDimensionsResponse;
 
     async fn extract(request: Params, source: Arc<Source>, query: Arc<Query>) -> R<Self::Response> {
         let schema = query.schemas.get_schema(&Datatype::GasDimensions)?;
         let include_block_number = schema.has_column("block_number");
-        source
+        let transaction_hash = request.transaction_hash()?;
+        let (block, transactions, frames) = source
             .geth_debug_trace_transaction_calls(
-                request.transaction_hash()?,
+                transaction_hash.clone(),
                 include_block_number,
                 CallConfig::default().only_top_call(),
             )
-            .await
+            .await?;
+
+        // a trace of one transaction says nothing about its position in the block, so the
+        // position comes from the transaction itself rather than from counting traces
+        let transaction_index = if schema.has_column("transaction_index") {
+            source
+                .get_transaction_by_hash(TxHash::from_slice(&transaction_hash))
+                .await?
+                .and_then(|transaction| transaction.transaction_index)
+                .and_then(|index| u32::try_from(index).ok())
+                .ok_or_else(|| {
+                    CollectError::CollectError(
+                        "could not determine the index of the transaction".to_string(),
+                    )
+                })?
+        } else {
+            0
+        };
+        Ok((block, transactions, frames, transaction_index))
     }
 
     fn transform(response: Self::Response, columns: &mut Self, query: &Arc<Query>) -> R<()> {
@@ -83,24 +106,32 @@ impl CollectByTransaction for GasDimensions {
 /// the block's execution dimension, before the refund and including the calldata floor, so it is
 /// not a share of `gas_used`. The fields a node leaves out, which is every node on a chain before
 /// the fork, are null.
+/// a gas figure the tracer reports, which no block gas limit lets exceed a u64
+fn gas(value: Option<U256>) -> Option<u64> {
+    value.and_then(|value| u64::try_from(value).ok())
+}
+
 pub(crate) fn process_gas_dimensions(
-    response: (Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>),
+    response: GasDimensionsResponse,
     columns: &mut GasDimensions,
     schemas: &Schemas,
 ) -> R<()> {
-    let (block_number, transactions, frames) = response;
+    let (block_number, transactions, frames, first_transaction_index) = response;
     let schema =
         schemas.get(&Datatype::GasDimensions).ok_or(err("schema for gas_dimensions missing"))?;
+    if transactions.len() != frames.len() {
+        return Err(err("the block's transactions and its traces disagree in number"));
+    }
     for (index, (transaction, frame)) in transactions.into_iter().zip(frames).enumerate() {
         columns.n_rows += 1;
         store!(schema, columns, block_number, block_number);
-        store!(schema, columns, transaction_index, index as u32);
+        store!(schema, columns, transaction_index, first_transaction_index + index as u32);
         store!(schema, columns, transaction_hash, transaction);
-        store!(schema, columns, gas_used, frame.gas_used);
-        store!(schema, columns, execution_gas_used, frame.execution_gas_used);
-        store!(schema, columns, state_gas_used, frame.state_gas_used);
-        store!(schema, columns, gas_refund, frame.gas_refund);
-        store!(schema, columns, state_gas_refund, frame.state_gas_refund);
+        store!(schema, columns, gas_used, gas(Some(frame.gas_used)));
+        store!(schema, columns, execution_gas_used, gas(frame.execution_gas_used));
+        store!(schema, columns, state_gas_used, gas(frame.state_gas_used));
+        store!(schema, columns, gas_refund, gas(frame.gas_refund));
+        store!(schema, columns, state_gas_refund, gas(frame.state_gas_refund));
     }
     Ok(())
 }
@@ -125,7 +156,7 @@ mod tests {
             .unwrap();
         let mut columns = GasDimensions::default();
         let transactions = vec![None; frames.len()];
-        process_gas_dimensions((Some(12_288_464), transactions, frames), &mut columns, &{
+        process_gas_dimensions((Some(12_288_464), transactions, frames, 0), &mut columns, &{
             let mut schemas = Schemas::new();
             schemas.insert(Datatype::GasDimensions, schema);
             schemas
@@ -164,13 +195,10 @@ mod tests {
 
         assert_eq!(columns.n_rows, 2);
         assert_eq!(columns.transaction_index, vec![0, 1]);
-        assert_eq!(columns.gas_used, vec![U256::from(967_680), U256::from(21_000)]);
-        assert_eq!(
-            columns.execution_gas_used,
-            vec![Some(U256::from(57_216)), Some(U256::from(21_000))]
-        );
-        assert_eq!(columns.state_gas_used, vec![Some(U256::from(933_300)), Some(U256::ZERO)]);
-        assert_eq!(columns.state_gas_refund, vec![None, Some(U256::ZERO)]);
+        assert_eq!(columns.gas_used, vec![Some(967_680), Some(21_000)]);
+        assert_eq!(columns.execution_gas_used, vec![Some(57_216), Some(21_000)]);
+        assert_eq!(columns.state_gas_used, vec![Some(933_300), Some(0)]);
+        assert_eq!(columns.state_gas_refund, vec![None, Some(0)]);
     }
 
     #[test]
@@ -188,7 +216,7 @@ mod tests {
         );
 
         assert_eq!(columns.n_rows, 1);
-        assert_eq!(columns.gas_used, vec![U256::from(21_000)]);
+        assert_eq!(columns.gas_used, vec![Some(21_000)]);
         assert_eq!(columns.execution_gas_used, vec![None]);
         assert_eq!(columns.state_gas_used, vec![None]);
         assert_eq!(columns.gas_refund, vec![None]);
