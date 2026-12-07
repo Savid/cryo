@@ -257,7 +257,7 @@ mod tests {
         let table = Datatype::Blocks
             .table_schema(&get_u256_types(), &ColumnEncoding::Hex, &None, &None, &cols, None, None)
             .unwrap();
-        assert_eq!(27, table.columns().len());
+        assert_eq!(28, table.columns().len());
         assert!(table.columns().contains(&"block_hash"));
         assert!(table.columns().contains(&"transactions_root"));
         assert!(table.columns().contains(&"blob_gas_used"));
@@ -311,7 +311,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(27, table.columns().len());
+        assert_eq!(28, table.columns().len());
         assert!(table.columns().contains(&"block_hash"));
         assert!(table.columns().contains(&"transactions_root"));
         assert!(table.columns().contains(&"blob_gas_used"));

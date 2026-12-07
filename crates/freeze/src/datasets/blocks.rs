@@ -10,6 +10,7 @@ pub struct Blocks {
     block_hash: Vec<Option<Vec<u8>>>,
     parent_hash: Vec<Vec<u8>>,
     uncles_hash: Vec<Vec<u8>>,
+    ommers_hash: Vec<Vec<u8>>,
     author: Vec<Option<Vec<u8>>>,
     state_root: Vec<Vec<u8>>,
     transactions_root: Vec<Vec<u8>>,
@@ -101,7 +102,13 @@ pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &T
 
     store!(schema, columns, block_hash, Some(block.header.hash.to_vec()));
     store!(schema, columns, parent_hash, block.header.parent_hash.0.to_vec());
-    store!(schema, columns, uncles_hash, block.header.ommers_hash.to_vec());
+    store!(
+        schema,
+        columns,
+        uncles_hash,
+        block.uncles.iter().flat_map(|uncle| uncle.to_vec()).collect::<Vec<u8>>()
+    );
+    store!(schema, columns, ommers_hash, block.header.ommers_hash.to_vec());
     store!(schema, columns, author, Some(block.header.beneficiary.to_vec()));
     store!(schema, columns, state_root, block.header.state_root.0.to_vec());
     store!(schema, columns, transactions_root, block.header.transactions_root.0.to_vec());
@@ -112,7 +119,7 @@ pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &T
     store!(schema, columns, extra_data, block.header.extra_data.to_vec());
     store!(schema, columns, logs_bloom, Some(block.header.logs_bloom.to_vec()));
     store!(schema, columns, timestamp, block.header.timestamp as u32);
-    // a difficulty above u64::MAX, which no chain xatu follows has reached, saturates rather
+    // a difficulty above u64::MAX, which no chain this runs against has reached, saturates rather
     // than wrapping to a small number that reads as a real difficulty
     store!(schema, columns, difficulty, block.header.difficulty.saturating_to::<u64>());
     store!(schema, columns, total_difficulty, block.header.total_difficulty);
@@ -236,9 +243,10 @@ mod tests {
         assert_eq!(columns.block_access_list_hash, vec![None]);
         assert_eq!(columns.slot_number, vec![None]);
         assert_eq!(columns.extra_data, vec![vec![0x12, 0x34]]);
-        // the header's sha3Uncles, which a block without uncles still has
+        // a block with no uncles has no uncle hashes, but its header still commits to the list
+        assert_eq!(columns.uncles_hash[0], Vec::<u8>::new());
         assert_eq!(
-            columns.uncles_hash[0].as_slice(),
+            columns.ommers_hash[0].as_slice(),
             &[
                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
