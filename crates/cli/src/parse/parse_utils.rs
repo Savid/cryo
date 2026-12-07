@@ -92,7 +92,7 @@ fn parse_file_column_reference(
         if pieces.len() == 2 {
             (pieces[0], pieces[1])
         } else {
-            return Err(ParseError::ParseError("could not parse path column".to_string()))
+            return Err(ParseError::ParseError("could not parse path column".to_string()));
         }
     } else {
         (path, default_column)

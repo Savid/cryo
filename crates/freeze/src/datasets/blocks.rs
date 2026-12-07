@@ -1,8 +1,5 @@
 use crate::*;
-use alloy::{
-    primitives::U256,
-    rpc::types::{Block, BlockTransactionsKind},
-};
+use alloy::{network::AnyRpcBlock, primitives::U256, rpc::types::BlockTransactionsKind};
 use polars::prelude::*;
 
 /// columns for transactions
@@ -30,6 +27,12 @@ pub struct Blocks {
     nonce: Vec<Option<Vec<u8>>>,
     base_fee_per_gas: Vec<Option<u64>>,
     withdrawals_root: Vec<Option<Vec<u8>>>,
+    blob_gas_used: Vec<Option<u64>>,
+    excess_blob_gas: Vec<Option<u64>>,
+    parent_beacon_block_root: Vec<Option<Vec<u8>>>,
+    requests_hash: Vec<Option<Vec<u8>>>,
+    block_access_list_hash: Vec<Option<Vec<u8>>>,
+    slot_number: Vec<Option<u64>>,
     chain_id: Vec<u64>,
 }
 
@@ -51,7 +54,7 @@ impl Dataset for Blocks {
 
 #[async_trait::async_trait]
 impl CollectByBlock for Blocks {
-    type Response = Block;
+    type Response = AnyRpcBlock;
 
     async fn extract(request: Params, source: Arc<Source>, _: Arc<Query>) -> R<Self::Response> {
         let block = source
@@ -69,7 +72,7 @@ impl CollectByBlock for Blocks {
 
 #[async_trait::async_trait]
 impl CollectByTransaction for Blocks {
-    type Response = Block;
+    type Response = AnyRpcBlock;
 
     async fn extract(request: Params, source: Arc<Source>, _: Arc<Query>) -> R<Self::Response> {
         let transaction = source
@@ -93,17 +96,12 @@ impl CollectByTransaction for Blocks {
 }
 
 /// process block into columns
-pub(crate) fn process_block<TX>(block: Block<TX>, columns: &mut Blocks, schema: &Table) -> R<()> {
+pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &Table) -> R<()> {
     columns.n_rows += 1;
 
     store!(schema, columns, block_hash, Some(block.header.hash.to_vec()));
     store!(schema, columns, parent_hash, block.header.parent_hash.0.to_vec());
-    store!(
-        schema,
-        columns,
-        uncles_hash,
-        block.uncles.into_iter().flat_map(|s| s.to_vec()).collect()
-    );
+    store!(schema, columns, uncles_hash, block.uncles.iter().flat_map(|s| s.to_vec()).collect());
     store!(schema, columns, author, Some(block.header.beneficiary.to_vec()));
     store!(schema, columns, state_root, block.header.state_root.0.to_vec());
     store!(schema, columns, transactions_root, block.header.transactions_root.0.to_vec());
@@ -118,8 +116,24 @@ pub(crate) fn process_block<TX>(block: Block<TX>, columns: &mut Blocks, schema: 
     store!(schema, columns, total_difficulty, block.header.total_difficulty);
     store!(schema, columns, base_fee_per_gas, block.header.base_fee_per_gas);
     store!(schema, columns, size, block.header.size.map(|v| v.wrapping_to::<u64>()));
-    store!(schema, columns, mix_hash, Some(block.header.mix_hash.to_vec()));
-    store!(schema, columns, nonce, Some(block.header.nonce.0.to_vec()));
+    store!(schema, columns, mix_hash, block.header.mix_hash.map(|x| x.to_vec()));
+    store!(schema, columns, nonce, block.header.nonce.map(|x| x.0.to_vec()));
     store!(schema, columns, withdrawals_root, block.header.withdrawals_root.map(|x| x.0.to_vec()));
+    store!(schema, columns, blob_gas_used, block.header.blob_gas_used);
+    store!(schema, columns, excess_blob_gas, block.header.excess_blob_gas);
+    store!(
+        schema,
+        columns,
+        parent_beacon_block_root,
+        block.header.parent_beacon_block_root.map(|x| x.to_vec())
+    );
+    store!(schema, columns, requests_hash, block.header.requests_hash.map(|x| x.to_vec()));
+    store!(
+        schema,
+        columns,
+        block_access_list_hash,
+        block.header.block_access_list_hash.map(|x| x.to_vec())
+    );
+    store!(schema, columns, slot_number, block.header.slot_number);
     Ok(())
 }

@@ -5,8 +5,8 @@ use colored::Colorize;
 use thousands::Separable;
 
 use crate::{
-    chunks::chunk_ops::ValueToString, ChunkData, ChunkStats, CollectError, ColumnType, Datatype,
-    Dim, ExecutionEnv, FileOutput, MetaDatatype, MultiDatatype, Partition, Query, Source, Table,
+    ChunkData, ChunkStats, CollectError, ColumnType, Datatype, Dim, ExecutionEnv, FileOutput,
+    MetaDatatype, MultiDatatype, Partition, Query, Source, Table, chunks::chunk_ops::ValueToString,
 };
 use std::path::PathBuf;
 
@@ -225,14 +225,12 @@ pub(crate) fn print_cryo_intro(
     print_bullet("output", "");
     if let Some(partition) = query.partitions.first() {
         let stats = partition.stats();
-        if let Some(dim) = query.partitioned_by.first() {
-            if dim == &Dim::BlockNumber {
-                if let Some(block_numbers) = stats.block_numbers {
+        if let Some(dim) = query.partitioned_by.first()
+            && dim == &Dim::BlockNumber
+                && let Some(block_numbers) = stats.block_numbers {
                     let chunk_size = block_numbers.chunk_size;
                     print_bullet_indent("chunk size", chunk_size.separate_with_commas(), 4);
                 }
-            }
-        }
     }
 
     let n_datatypes = query.datatypes.len();
@@ -282,15 +280,15 @@ pub(crate) fn print_cryo_intro(
 
 fn print_chunks(chunks: &[Partition], align: Option<bool>, reorg_buffer: Option<u64>) {
     let stats = crate::types::partitions::meta_chunks_stats(chunks);
-    for (dim, dim_stats) in [(Dim::BlockNumber, stats.block_numbers)].iter() {
+    {
+        let (dim, dim_stats) = &(Dim::BlockNumber, stats.block_numbers);
         if let Some(dim_stats) = dim_stats {
             print_chunk(dim, dim_stats, align, reorg_buffer)
         }
     }
 
     // NOTE: this branch is not exhaustive
-    for (dim, dim_stats) in vec![
-        (Dim::TransactionHash, stats.transactions),
+    for (dim, dim_stats) in [(Dim::TransactionHash, stats.transactions),
         (Dim::CallData, stats.call_datas),
         (Dim::Address, stats.addresses),
         (Dim::Contract, stats.contracts),
@@ -300,8 +298,7 @@ fn print_chunks(chunks: &[Partition], align: Option<bool>, reorg_buffer: Option<
         (Dim::Topic0, stats.topic0s),
         (Dim::Topic1, stats.topic1s),
         (Dim::Topic2, stats.topic2s),
-        (Dim::Topic3, stats.topic3s),
-    ]
+        (Dim::Topic3, stats.topic3s)]
     .iter()
     {
         if let Some(dim_stats) = dim_stats {
@@ -443,7 +440,7 @@ pub(crate) fn print_cryo_conclusion(
         Ok(duration) => duration,
         Err(_e) => {
             println!("error computing system time, aborting");
-            return
+            return;
         }
     };
     let seconds = duration.as_secs();
@@ -462,7 +459,7 @@ pub(crate) fn print_cryo_conclusion(
         format!(
             "  {:>width$} / {} ({}%)",
             freeze_summary.errored.len().separate_with_commas(),
-            &n_chunks_str,
+            n_chunks_str,
             format_float((100 * freeze_summary.errored.len() / n_chunks) as f64),
             width = width
         ),
@@ -576,7 +573,7 @@ fn format_float(number: f64) -> String {
     let frac_part = (number.fract() * frac_multiplier).round() as usize;
 
     if frac_part == 0 {
-        return format!("{}.0", int_part.separate_with_commas())
+        return format!("{}.0", int_part.separate_with_commas());
     }
 
     let frac_str =

@@ -39,7 +39,7 @@ pub trait ColumnData: Default + crate::Dataset {
                 let columns = Self::column_types();
                 for name in ["block_number", "transaction_index", "log_index"] {
                     if (name == "transaction_index") & columns.contains_key("log_index") {
-                        continue
+                        continue;
                     }
                     if columns.contains_key(name) {
                         sort.push(name.to_string())

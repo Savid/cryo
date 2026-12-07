@@ -86,7 +86,7 @@ pub(crate) fn process_code_diff(
         Delta::Unchanged => return,
         Delta::Added(value) => {
             if value.is_empty() {
-                return
+                return;
             };
             (Vec::new(), value.to_vec())
         }

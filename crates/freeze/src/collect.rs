@@ -1,4 +1,4 @@
-use crate::{collect_partition, CollectError, Query, Source};
+use crate::{CollectError, Query, Source, collect_partition};
 use polars::prelude::*;
 
 /// collect single dataframe
@@ -7,14 +7,14 @@ pub async fn collect(query: Arc<Query>, source: Arc<Source>) -> Result<DataFrame
     let datatype = if query.datatypes.len() != 1 {
         return Err(CollectError::CollectError(
             "collect() can only collect a single datatype".to_string(),
-        ))
+        ));
     } else {
         query.datatypes[0].clone()
     };
     let partition = if query.partitions.len() != 1 {
         return Err(CollectError::CollectError(
             "collect() can only collect a single datatype".to_string(),
-        ))
+        ));
     } else {
         query.partitions[0].clone()
     };

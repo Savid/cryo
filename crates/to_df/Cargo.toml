@@ -3,6 +3,7 @@ name = "cryo_to_df"
 description = "cryo_to_df is a procedural macro used for defining datasets"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

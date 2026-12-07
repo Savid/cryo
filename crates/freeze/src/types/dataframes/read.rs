@@ -21,7 +21,7 @@ pub fn read_binary_column(path: &str, column: &str) -> Result<Vec<Vec<u8>>, Pars
         .binary()
         .map_err(|_e| ParseError::ParseError("could not convert to binary column".to_string()))?;
 
-    ca.into_iter()
+    ca.iter()
         .map(|value| {
             value
                 .ok_or_else(|| ParseError::ParseError("transaction hash missing".to_string()))

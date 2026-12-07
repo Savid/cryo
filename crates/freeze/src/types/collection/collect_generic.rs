@@ -31,7 +31,7 @@ pub async fn fetch_partition<F, Fut, T>(
 where
     F: Copy
         + Send
-        + for<'a> Fn(Params, Arc<Source>, Arc<Query>) -> Fut
+        + Fn(Params, Arc<Source>, Arc<Query>) -> Fut
         + std::marker::Sync
         + 'static,
     Fut: Future<Output = Result<T, CollectError>> + Send + 'static,
