@@ -37,10 +37,7 @@ use governor::{
     middleware::NoOpMiddleware,
     state::{InMemoryState, direct::NotKeyed},
 };
-use tokio::{
-    sync::{AcquireError, Semaphore, SemaphorePermit},
-    task,
-};
+use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 
 use crate::CollectError;
 
@@ -84,37 +81,26 @@ impl Source {
     }
 
     /// Returns all receipts for vector of transactions using `eth_getTransactionReceipt`
+    ///
+    /// The requests are made concurrently by one task, so dropping this future drops them with
+    /// it rather than leaving them in flight.
     pub async fn get_tx_receipts(
         &self,
         transactions: BlockTransactions<AnyRpcTransaction>,
     ) -> Result<Vec<AnyTransactionReceipt>> {
-        let mut tasks = Vec::new();
         let transactions = transactions.as_transactions().ok_or_else(|| {
             CollectError::CollectError("block has no full transactions".to_string())
         })?;
-        for tx in transactions {
+        let receipts = transactions.iter().map(|tx| {
             let tx_hash = tx.tx_hash();
-            let source = self.clone();
-            let task: task::JoinHandle<std::result::Result<AnyTransactionReceipt, CollectError>> =
-                task::spawn(async move {
-                    match source.get_transaction_receipt(tx_hash).await? {
-                        Some(receipt) => Ok(receipt),
-                        None => {
-                            Err(CollectError::CollectError("could not find tx receipt".to_string()))
-                        }
-                    }
-                });
-            tasks.push(task);
-        }
-        let mut receipts = Vec::new();
-        for task in tasks {
-            match task.await {
-                Ok(receipt) => receipts.push(receipt?),
-                Err(e) => return Err(CollectError::TaskFailed(e)),
+            async move {
+                self.get_transaction_receipt(tx_hash).await?.ok_or_else(|| {
+                    CollectError::CollectError("could not find tx receipt".to_string())
+                })
             }
-        }
+        });
 
-        Ok(receipts)
+        futures::future::try_join_all(receipts).await
     }
 }
 
