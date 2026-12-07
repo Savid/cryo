@@ -48,7 +48,7 @@ impl CollectByBlock for Receipts {
                     .get_block(block_number, BlockTransactionsKind::Full)
                     .await?
                     .ok_or(CollectError::CollectError("block not found".to_string()))?;
-                source.get_tx_receipts_in_block(&block).await
+                source.get_tx_receipts(block.into_inner().transactions).await
             }
             Err(e) => Err(e),
         }
@@ -102,7 +102,7 @@ pub(crate) fn process_receipt(
 
 /// A receipt from before [EIP-658](https://eips.ethereum.org/EIPS/eip-658) carries the post
 /// execution state root instead of a status, so it has no status to report.
-fn status(status: Eip658Value) -> Option<bool> {
+pub(crate) fn status(status: Eip658Value) -> Option<bool> {
     match status {
         Eip658Value::Eip658(status) => Some(status),
         Eip658Value::PostState(_) => None,

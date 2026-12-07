@@ -444,12 +444,12 @@ impl Source {
             Ok(None) => Err(CollectError::DataUnavailable(format!(
                 "eth_getBlockAccessList returned no block access list for block {block_num}"
             ))),
-            // a node without the method, one that predates the upgrade, or one that has pruned
-            // the list answers with an error rather than an empty result. -32001 and 4444 are the
-            // codes execution-apis requires for the last two, see src/eth/block.yaml
+            // a block that predates the upgrade and one whose list has been pruned are answered
+            // with the codes execution-apis requires, see src/eth/block.yaml. A node that does
+            // not implement the method at all is a different problem: it says nothing about the
+            // block, so it stays a failure rather than reading as a block without a list
             Err(e)
-                if e.as_error_resp()
-                    .is_some_and(|error| matches!(error.code, -32601 | -32001 | 4444)) =>
+                if e.as_error_resp().is_some_and(|error| matches!(error.code, -32001 | 4444)) =>
             {
                 Err(CollectError::DataUnavailable(format!(
                     "eth_getBlockAccessList did not return the block access list of block \
@@ -1221,7 +1221,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_block_access_list_a_node_cannot_serve_is_unavailable_rather_than_a_failure() {
-        for code in [-32601, -32001, 4444] {
+        for code in [-32001, 4444] {
             let source = source_failing_with(code).await;
 
             let error = source.get_block_access_list(1).await.expect_err("an error");
@@ -1244,10 +1244,12 @@ mod tests {
 
     #[tokio::test]
     async fn any_other_block_access_list_error_is_a_failure() {
-        let source = source_failing_with(-32000).await;
+        for code in [-32000, -32601] {
+            let source = source_failing_with(code).await;
 
-        let error = source.get_block_access_list(1).await.expect_err("an error");
+            let error = source.get_block_access_list(1).await.expect_err("an error");
 
-        assert!(matches!(error, CollectError::CollectError(_)), "got {error:?}");
+            assert!(matches!(error, CollectError::CollectError(_)), "error {code} gave {error:?}");
+        }
     }
 }
