@@ -34,7 +34,10 @@ pub struct Transactions {
     max_fee_per_blob_gas: Vec<Option<u64>>,
     blob_versioned_hashes: Vec<Option<Vec<u8>>>,
     n_authorizations: Vec<Option<u32>>,
-    authorization_list: Vec<Option<String>>,
+    authorization_chain_ids: Vec<Option<Vec<u8>>>,
+    authorization_addresses: Vec<Option<Vec<u8>>>,
+    authorization_nonces: Vec<Option<Vec<u8>>>,
+    authorization_authorities: Vec<Option<Vec<u8>>>,
     success: Vec<bool>,
     n_input_bytes: Vec<u32>,
     n_input_zero_bytes: Vec<u32>,
@@ -272,14 +275,10 @@ pub(crate) fn process_transaction(
         n_authorizations,
         authorizations.as_ref().map(|authorizations| authorizations.len() as u32)
     );
-    store!(
-        schema,
-        columns,
-        authorization_list,
-        authorizations
-            .as_ref()
-            .and_then(|authorizations| serde_json::to_string(authorizations).ok())
-    );
+    store!(schema, columns, authorization_chain_ids, concatenated(&authorizations, chain_id));
+    store!(schema, columns, authorization_addresses, concatenated(&authorizations, address));
+    store!(schema, columns, authorization_nonces, concatenated(&authorizations, nonce));
+    store!(schema, columns, authorization_authorities, concatenated(&authorizations, authority));
     store!(schema, columns, timestamp, timestamp);
     store!(schema, columns, block_hash, tx.block_hash.unwrap_or_default().to_vec());
 
@@ -466,6 +465,38 @@ fn nest_frame_limits(transaction: &mut serde_json::Value) {
             );
         }
     }
+}
+
+/// An EIP-7702 authorisation list, one field of every entry concatenated.
+///
+/// Each entry contributes the same number of bytes, so the column splits back into entries by
+/// width, and `n_authorizations` says how many to expect.
+fn concatenated(
+    authorizations: &Option<Vec<SignedAuthorization>>,
+    field: fn(&SignedAuthorization) -> Vec<u8>,
+) -> Option<Vec<u8>> {
+    let authorizations = authorizations.as_ref()?;
+    Some(authorizations.iter().flat_map(field).collect())
+}
+
+fn chain_id(authorization: &SignedAuthorization) -> Vec<u8> {
+    authorization.chain_id.to_be_bytes::<32>().to_vec()
+}
+
+fn address(authorization: &SignedAuthorization) -> Vec<u8> {
+    authorization.address.to_vec()
+}
+
+fn nonce(authorization: &SignedAuthorization) -> Vec<u8> {
+    authorization.nonce.to_be_bytes().to_vec()
+}
+
+/// The account an authorisation delegates, recovered from its signature.
+///
+/// An entry whose signature does not recover, which the protocol ignores rather than rejecting the
+/// transaction for, contributes the zero address so that the column still splits by width.
+fn authority(authorization: &SignedAuthorization) -> Vec<u8> {
+    authorization.recover_authority().unwrap_or_default().to_vec()
 }
 
 fn quantity(fields: &OtherFields, name: &str) -> Option<u64> {
@@ -745,7 +776,8 @@ mod tests {
         assert_eq!(columns.max_fee_per_blob_gas, vec![None]);
         assert_eq!(columns.blob_versioned_hashes, vec![None]);
         assert_eq!(columns.n_authorizations, vec![None]);
-        assert_eq!(columns.authorization_list, vec![None]);
+        assert_eq!(columns.authorization_chain_ids, vec![None]);
+        assert_eq!(columns.authorization_authorities, vec![None]);
     }
 
     #[test]
@@ -769,19 +801,20 @@ mod tests {
         let columns = collect(SET_CODE, Some(receipt("0x3b9aca00")));
 
         assert_eq!(columns.n_authorizations, vec![Some(1)]);
-        let authorizations: serde_json::Value =
-            serde_json::from_str(columns.authorization_list[0].as_deref().unwrap()).unwrap();
         assert_eq!(
-            authorizations,
-            serde_json::json!([{
-                "chainId": "0x1",
-                "address": "0x4200000000000000000000000000000000000015",
-                "nonce": "0x7",
-                "yParity": "0x1",
-                "r": "0x3",
-                "s": "0x4"
-            }])
+            columns.authorization_chain_ids[0].as_deref().map(alloy::hex::encode),
+            Some("0000000000000000000000000000000000000000000000000000000000000001".to_string())
         );
+        assert_eq!(
+            columns.authorization_addresses[0].as_deref().map(alloy::hex::encode),
+            Some("4200000000000000000000000000000000000015".to_string())
+        );
+        assert_eq!(
+            columns.authorization_nonces[0].as_deref().map(alloy::hex::encode),
+            Some("0000000000000007".to_string())
+        );
+        // the fixture's signature does not recover, so its authority is the zero address
+        assert_eq!(columns.authorization_authorities[0].as_deref().map(<[u8]>::len), Some(20));
         assert_eq!(columns.max_fee_per_blob_gas, vec![None]);
         assert_eq!(columns.blob_versioned_hashes, vec![None]);
     }
