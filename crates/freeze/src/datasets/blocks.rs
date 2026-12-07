@@ -112,7 +112,9 @@ pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &T
     store!(schema, columns, extra_data, block.header.extra_data.to_vec());
     store!(schema, columns, logs_bloom, Some(block.header.logs_bloom.to_vec()));
     store!(schema, columns, timestamp, block.header.timestamp as u32);
-    store!(schema, columns, difficulty, block.header.difficulty.wrapping_to::<u64>());
+    // a difficulty above u64::MAX, which no chain xatu follows has reached, saturates rather
+    // than wrapping to a small number that reads as a real difficulty
+    store!(schema, columns, difficulty, block.header.difficulty.saturating_to::<u64>());
     store!(schema, columns, total_difficulty, block.header.total_difficulty);
     store!(schema, columns, base_fee_per_gas, block.header.base_fee_per_gas);
     store!(schema, columns, size, block.header.size.map(|v| v.wrapping_to::<u64>()));
@@ -213,12 +215,21 @@ mod tests {
         );
     }
 
+    // a difficulty above u64::MAX used to wrap to a small number that read as a real one
+    #[test]
+    fn a_difficulty_above_u64_saturates() {
+        let columns = collect(block(&[("difficulty", "0x1ffffffffffffffffff".into())]));
+
+        assert_eq!(columns.difficulty, vec![u64::MAX]);
+    }
+
     #[test]
     fn a_block_from_before_a_fork_leaves_its_later_fields_null() {
         let columns = collect(block(&[]));
 
         assert_eq!(columns.base_fee_per_gas, vec![None]);
         assert_eq!(columns.blob_gas_used, vec![None]);
+        assert_eq!(columns.difficulty, vec![0]);
         assert_eq!(columns.excess_blob_gas, vec![None]);
         assert_eq!(columns.parent_beacon_block_root, vec![None]);
         assert_eq!(columns.requests_hash, vec![None]);
