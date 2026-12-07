@@ -444,31 +444,39 @@ impl Source {
         }
     }
 
-    /// Returns the EIP-7928 block access list of a block, along with the number of transactions
-    /// in the block when `include_transaction_count` is set
+    /// Returns the EIP-7928 block access list of a block, along with the hashes of the block's
+    /// transactions when `include_transactions` is set
     ///
-    /// The transaction count is what maps a block access index to a transaction index, see
+    /// A block access list indexes its changes by block access index, which names a transaction
+    /// by position, so the block's transactions are what give a change its index and hash, see
     /// [`alloy::eips::eip7928::BlockAccessIndex::phase`].
     pub async fn get_block_access_list_of_block(
         &self,
         block: u32,
-        include_transaction_count: bool,
-    ) -> Result<(Option<u32>, Option<usize>, BlockAccessList)> {
+        include_transactions: bool,
+    ) -> Result<(Option<u32>, Option<Vec<B256>>, BlockAccessList)> {
         let block_access_list = self.get_block_access_list(block as u64).await?;
 
-        let n_transactions = if include_transaction_count {
+        let transactions = if include_transactions {
             let transactions = self
                 .get_block(block as u64, BlockTransactionsKind::Hashes)
                 .await?
                 .ok_or(CollectError::CollectError("could not find block".to_string()))?
                 .into_inner()
                 .transactions;
-            Some(transactions.len())
+            Some(
+                transactions
+                    .as_hashes()
+                    .ok_or_else(|| {
+                        CollectError::CollectError("block has no transaction hashes".to_string())
+                    })?
+                    .to_vec(),
+            )
         } else {
             None
         };
 
-        Ok((Some(block), n_transactions, block_access_list))
+        Ok((Some(block), transactions, block_access_list))
     }
 
     /// Returns traces created at given block

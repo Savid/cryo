@@ -44,13 +44,11 @@ impl CollectByBlock for BlockAccessLists {
     type Response = BlockAccessListResponse;
 
     async fn extract(request: Params, source: Arc<Source>, query: Arc<Query>) -> R<Self::Response> {
-        let include_transaction_count =
-            query.schemas.values().any(|schema| schema.has_column("transaction_index"));
+        let include_transactions = query.schemas.values().any(|schema| {
+            schema.has_column("transaction_index") | schema.has_column("transaction_hash")
+        });
         source
-            .get_block_access_list_of_block(
-                request.block_number()? as u32,
-                include_transaction_count,
-            )
+            .get_block_access_list_of_block(request.block_number()? as u32, include_transactions)
             .await
     }
 
