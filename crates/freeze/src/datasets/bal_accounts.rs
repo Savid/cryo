@@ -41,6 +41,12 @@ impl CollectByTransaction for BalAccounts {
 ///
 /// EIP-7928 lists an account that a block touched without changing or reading any of its state,
 /// which the per-change datasets have no row for.
+/// One row per account a block accessed, with how many changes of each kind it made.
+///
+/// EIP-7928 keeps a slot's reads and its changes in separate lists, so `n_storage_reads` counts
+/// only the slots the account read without writing. An account a block touched without changing
+/// anything, such as a precompile or the target of a balance read, has a row with every count
+/// zero, and no row in any of the per-change datasets.
 pub(crate) fn process_bal_accounts(
     response: &BlockAccessListResponse,
     columns: &mut BalAccounts,

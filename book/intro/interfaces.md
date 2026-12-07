@@ -1,1 +1,1 @@
-# Interfaces: CLI, Rust Python
+# Interfaces: CLI and Rust

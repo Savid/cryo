@@ -47,6 +47,9 @@ impl CollectByTransaction for Withdrawals {
 
 /// The validator withdrawals a block paid out.
 ///
+/// `amount` is in Gwei, as the consensus layer denominates a withdrawal and as the block reports
+/// it, and not in wei like every other value column.
+///
 /// A withdrawal is credited outside transaction execution, so it appears in no trace and in no
 /// state diff. A block from before [EIP-4895](https://eips.ethereum.org/EIPS/eip-4895) carries no
 /// withdrawals at all, and has no rows rather than empty ones.

@@ -1,6 +1,5 @@
 /// address appearances
 pub mod address_appearances;
-/// bal balance changes
 /// bal accounts
 pub mod bal_accounts;
 /// bal balance changes

@@ -1,8 +1,5 @@
 use crate::*;
-use alloy::{
-    eips::eip7928::{BlockAccessIndex, BlockAccessList, BlockAccessPhase},
-    primitives::B256,
-};
+use alloy::primitives::B256;
 use polars::prelude::*;
 
 /// columns for bal storage changes
@@ -22,8 +19,6 @@ pub struct BalStorageChanges {
 
 #[async_trait::async_trait]
 impl Dataset for BalStorageChanges {}
-
-pub(crate) type BlockAccessListResponse = (Option<u32>, Option<Vec<B256>>, BlockAccessList);
 
 #[async_trait::async_trait]
 impl CollectByBlock for BalStorageChanges {
@@ -80,38 +75,4 @@ pub(crate) fn process_bal_storage_changes(
         }
     }
     Ok(())
-}
-
-/// position of the transaction a block access index names, absent for the system changes
-///
-/// EIP-7928 reserves block access index `0` for pre-execution system changes and index
-/// `n_transactions + 1` for post-execution system changes, so these indices name no transaction.
-/// Without the block's transactions, a transaction index cannot be told apart from the
-/// post-execution index.
-pub(crate) fn bal_transaction(
-    block_access_index: BlockAccessIndex,
-    transactions: &Option<Vec<B256>>,
-) -> Option<usize> {
-    let transactions = transactions.as_ref()?;
-    match block_access_index.phase(transactions.len())? {
-        BlockAccessPhase::Transaction(transaction_index) => Some(transaction_index),
-        BlockAccessPhase::PreExecution | BlockAccessPhase::PostExecution => None,
-    }
-}
-
-/// transaction index of a block access index, set only for indices of transaction executions
-pub(crate) fn bal_transaction_index(
-    block_access_index: BlockAccessIndex,
-    transactions: &Option<Vec<B256>>,
-) -> Option<u32> {
-    bal_transaction(block_access_index, transactions).and_then(|index| u32::try_from(index).ok())
-}
-
-/// hash of the transaction a block access index names, absent for the system changes
-pub(crate) fn bal_transaction_hash(
-    block_access_index: BlockAccessIndex,
-    transactions: &Option<Vec<B256>>,
-) -> Option<Vec<u8>> {
-    let index = bal_transaction(block_access_index, transactions)?;
-    transactions.as_ref()?.get(index).map(|hash| hash.to_vec())
 }

@@ -29,7 +29,7 @@ governor = { workspace = true }
 hex = { workspace = true }
 mesc = { workspace = true }
 polars = { workspace = true }
-polars-parquet = "0.55"
+polars-parquet.workspace = true
 rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

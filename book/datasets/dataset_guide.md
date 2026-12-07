@@ -5,5 +5,5 @@
     - schema
     - tips and tricks
     - available options
-    - examples in cli and python
+    - examples in the cli
     - possibly: byte size and collection time
