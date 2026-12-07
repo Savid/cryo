@@ -1,7 +1,7 @@
 use crate::*;
 use alloy::{
     consensus::{Transaction as ConsensusTransaction, TxEip8141, TxEnvelope, Typed2718},
-    eips::{eip2718::Encodable2718, eip7702::SignedAuthorization},
+    eips::{eip2718::Encodable2718, eip2930::AccessListItem, eip7702::SignedAuthorization},
     network::{
         AnyRpcBlock, AnyRpcTransaction, AnyTransactionReceipt, AnyTxEnvelope, ReceiptResponse,
         TransactionResponse,
@@ -33,6 +33,10 @@ pub struct Transactions {
     max_fee_per_gas: Vec<Option<u64>>,
     max_fee_per_blob_gas: Vec<Option<u64>>,
     blob_versioned_hashes: Vec<Option<Vec<u8>>>,
+    n_access_list_addresses: Vec<Option<u32>>,
+    access_list_addresses: Vec<Option<Vec<u8>>>,
+    access_list_storage_key_counts: Vec<Option<Vec<u8>>>,
+    access_list_storage_keys: Vec<Option<Vec<u8>>>,
     n_authorizations: Vec<Option<u32>>,
     authorization_chain_ids: Vec<Option<Vec<u8>>>,
     authorization_addresses: Vec<Option<Vec<u8>>>,
@@ -268,6 +272,40 @@ pub(crate) fn process_transaction(
     store!(schema, columns, max_priority_fee_per_gas, view.max_priority_fee_per_gas());
     store!(schema, columns, max_fee_per_blob_gas, view.max_fee_per_blob_gas());
     store!(schema, columns, blob_versioned_hashes, view.blob_versioned_hashes());
+    let access_list = view.access_list();
+    store!(
+        schema,
+        columns,
+        n_access_list_addresses,
+        access_list.as_ref().map(|items| items.len() as u32)
+    );
+    store!(
+        schema,
+        columns,
+        access_list_addresses,
+        access_list
+            .as_ref()
+            .map(|items| items.iter().flat_map(|item| item.address.to_vec()).collect())
+    );
+    store!(
+        schema,
+        columns,
+        access_list_storage_key_counts,
+        access_list.as_ref().map(|items| items
+            .iter()
+            .flat_map(|item| (item.storage_keys.len() as u32).to_be_bytes())
+            .collect())
+    );
+    store!(
+        schema,
+        columns,
+        access_list_storage_keys,
+        access_list.as_ref().map(|items| items
+            .iter()
+            .flat_map(|item| item.storage_keys.iter().flat_map(|key| key.to_vec()))
+            .collect())
+    );
+
     let authorizations = view.authorizations();
     store!(
         schema,
@@ -421,6 +459,20 @@ impl<'a> TransactionView<'a> {
             return None
         }
         Some(hashes.iter().flat_map(|hash| hash.to_vec()).collect())
+    }
+
+    /// The EIP-2930 access list a transaction signed, absent for a type that signs none.
+    ///
+    /// The addresses and the storage keys are each concatenated at their own fixed width, and the
+    /// key counts say how many keys belong to each address, so the keys split per address.
+    fn access_list(&self) -> Option<Vec<AccessListItem>> {
+        match self {
+            Self::Ethereum(envelope) => (*envelope).access_list().map(|list| list.0.clone()),
+            Self::Frame(_) => None,
+            Self::Unknown(fields) => {
+                fields.get_deserialized::<Vec<AccessListItem>>("accessList").and_then(Result::ok)
+            }
+        }
     }
 
     fn authorizations(&self) -> Option<Vec<SignedAuthorization>> {
@@ -776,6 +828,8 @@ mod tests {
         assert_eq!(columns.max_fee_per_blob_gas, vec![None]);
         assert_eq!(columns.blob_versioned_hashes, vec![None]);
         assert_eq!(columns.n_authorizations, vec![None]);
+        // a dynamic fee transaction signs an access list, empty here; a legacy one signs none
+        assert_eq!(columns.n_access_list_addresses, vec![Some(0)]);
         assert_eq!(columns.authorization_chain_ids, vec![None]);
         assert_eq!(columns.authorization_authorities, vec![None]);
     }
