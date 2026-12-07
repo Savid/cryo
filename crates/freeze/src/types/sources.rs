@@ -427,6 +427,12 @@ impl Source {
         Self::map_err(self.provider.get_block_receipts(block_num.into()).await)
     }
 
+    /// Returns whether an error says the node does not implement the method that produced it
+    pub fn is_unimplemented(error: &CollectError) -> bool {
+        let CollectError::ProviderError(error) = error else { return false };
+        error.as_error_resp().is_some_and(|error| error.code == -32601)
+    }
+
     /// Returns the EIP-7928 block access list of a block using `eth_getBlockAccessList`
     ///
     /// Nodes that are not forked to the upgrade activating EIP-7928, and nodes that have pruned

@@ -35,16 +35,23 @@ impl CollectByBlock for Receipts {
 
     async fn extract(request: Params, source: Arc<Source>, _: Arc<Query>) -> R<Self::Response> {
         let block_number = request.block_number()?;
-        // the block itself is only needed to ask for each receipt in turn, which is the fallback
-        // for a node without eth_getBlockReceipts
-        if let Ok(Some(receipts)) = source.get_block_receipts(block_number).await {
-            return Ok(receipts)
+        match source.get_block_receipts(block_number).await {
+            Ok(Some(receipts)) => Ok(receipts),
+            Ok(None) => Err(CollectError::DataUnavailable(format!(
+                "eth_getBlockReceipts returned no receipts for block {block_number}"
+            ))),
+            // a node without eth_getBlockReceipts is asked for each receipt in turn, which costs
+            // one request per transaction; any other failure is that failure, not a reason to
+            // make hundreds of requests
+            Err(e) if Source::is_unimplemented(&e) => {
+                let block: AnyRpcBlock = source
+                    .get_block(block_number, BlockTransactionsKind::Full)
+                    .await?
+                    .ok_or(CollectError::CollectError("block not found".to_string()))?;
+                source.get_tx_receipts_in_block(&block).await
+            }
+            Err(e) => Err(e),
         }
-        let block: AnyRpcBlock = source
-            .get_block(block_number, BlockTransactionsKind::Full)
-            .await?
-            .ok_or(CollectError::CollectError("block not found".to_string()))?;
-        source.get_tx_receipts_in_block(&block).await
     }
 
     fn transform(response: Self::Response, columns: &mut Self, query: &Arc<Query>) -> R<()> {
