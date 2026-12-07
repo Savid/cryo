@@ -142,8 +142,8 @@ impl AddressAppearances {
 
         if let Some(logs) = logs_by_tx.get(&tx_hash) {
             for log in logs.iter() {
-                if log.topics().len() >= 3
-                    && let Some(name) = name(log)
+                if log.topics().len() >= 3 &&
+                    let Some(name) = name(log)
                 {
                     let mut from: [u8; 20] = [0; 20];
                     from.copy_from_slice(&log.topics()[1][12..32]);

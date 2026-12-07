@@ -2062,7 +2062,6 @@ dependencies = [
 name = "cryo_to_df"
 version = "0.3.2"
 dependencies = [
- "indexmap 2.14.2",
  "proc-macro2",
  "quote",
  "syn 1.0.109",

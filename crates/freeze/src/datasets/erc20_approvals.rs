@@ -95,9 +95,9 @@ impl CollectByTransaction for Erc20Approvals {
 }
 
 fn is_erc20_approval(log: &Log) -> bool {
-    log.topics().len() == 3
-        && log.data().data.len() == 32
-        && log.topics()[0] == ERC20::Approval::SIGNATURE_HASH
+    log.topics().len() == 3 &&
+        log.data().data.len() == 32 &&
+        log.topics()[0] == ERC20::Approval::SIGNATURE_HASH
 }
 
 fn process_erc20_approval(logs: Vec<Log>, columns: &mut Erc20Approvals, schema: &Table) -> R<()> {

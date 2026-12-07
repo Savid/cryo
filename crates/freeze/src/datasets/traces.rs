@@ -269,8 +269,8 @@ pub(crate) fn filter_failed_traces(
 
         // if in an error, check if next trace is still in error
         if let Some(ref e_address) = error_address {
-            if trace.trace.trace_address.len() >= e_address.len()
-                && trace.trace.trace_address[0..e_address.len()] == e_address[..]
+            if trace.trace.trace_address.len() >= e_address.len() &&
+                trace.trace.trace_address[0..e_address.len()] == e_address[..]
             {
                 continue;
             } else {

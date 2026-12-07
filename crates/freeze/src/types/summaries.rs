@@ -225,9 +225,9 @@ pub(crate) fn print_cryo_intro(
     print_bullet("output", "");
     if let Some(partition) = query.partitions.first() {
         let stats = partition.stats();
-        if let Some(dim) = query.partitioned_by.first()
-            && dim == &Dim::BlockNumber
-            && let Some(block_numbers) = stats.block_numbers
+        if let Some(dim) = query.partitioned_by.first() &&
+            dim == &Dim::BlockNumber &&
+            let Some(block_numbers) = stats.block_numbers
         {
             let chunk_size = block_numbers.chunk_size;
             print_bullet_indent("chunk size", chunk_size.separate_with_commas(), 4);

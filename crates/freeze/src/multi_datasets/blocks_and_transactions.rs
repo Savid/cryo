@@ -54,7 +54,7 @@ impl CollectByTransaction for BlocksAndTransactions {
     fn transform(response: Self::Response, columns: &mut Self, query: &Arc<Query>) -> R<()> {
         let BlocksAndTransactions(blocks, transactions) = columns;
         let (block, ((tx, receipt), _, exclude_failed, timestamp)) = response;
-        let gas_price = transactions::get_gas_price(&block, &tx);
+        let gas_price = transactions::get_gas_price(&block, &tx, receipt.as_ref());
         let schema = query.schemas.get_schema(&Datatype::Blocks)?;
         blocks::process_block(block, blocks, schema)?;
         let schema = query.schemas.get_schema(&Datatype::Transactions)?;

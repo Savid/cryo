@@ -96,9 +96,9 @@ impl CollectByTransaction for Erc721Transfers {
 }
 
 fn is_erc721_transfer(log: &Log) -> bool {
-    log.topics().len() == 4
-        && log.data().data.is_empty()
-        && log.topics()[0] == ERC721::Transfer::SIGNATURE_HASH
+    log.topics().len() == 4 &&
+        log.data().data.is_empty() &&
+        log.topics()[0] == ERC721::Transfer::SIGNATURE_HASH
 }
 
 /// process block into columns

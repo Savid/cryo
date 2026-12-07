@@ -10,25 +10,27 @@ use alloy::{
         Provider, RootProvider,
         ext::{DebugApi, TraceApi},
     },
-    rpc::client::ClientBuilder,
-    rpc::types::{
-        BlockTransactions, BlockTransactionsKind, Filter, Log, TransactionInput,
-        TransactionRequest,
-        trace::{
-            common::TraceResult,
-            geth::{
-                AccountState, CallConfig, CallFrame, DefaultFrame, DiffMode,
-                GethDebugBuiltInTracerType, GethDebugTracerType, GethDebugTracingOptions,
-                GethTrace, PreStateConfig, PreStateFrame,
-            },
-            parity::{
-                LocalizedTransactionTrace, TraceResults, TraceResultsWithTransactionHash, TraceType,
+    rpc::{
+        client::ClientBuilder,
+        types::{
+            BlockTransactions, BlockTransactionsKind, Filter, Log, TransactionInput,
+            TransactionRequest,
+            trace::{
+                common::TraceResult,
+                geth::{
+                    AccountState, CallConfig, CallFrame, DefaultFrame, DiffMode,
+                    GethDebugBuiltInTracerType, GethDebugTracerType, GethDebugTracingOptions,
+                    GethTrace, PreStateConfig, PreStateFrame,
+                },
+                parity::{
+                    LocalizedTransactionTrace, TraceResults, TraceResultsWithTransactionHash,
+                    TraceType,
+                },
             },
         },
     },
     serde::WithOtherFields,
-    transports::layers::RetryBackoffLayer,
-    transports::{RpcError, TransportErrorKind, http::reqwest::Url},
+    transports::{RpcError, TransportErrorKind, layers::RetryBackoffLayer},
 };
 use governor::{
     clock::DefaultClock,
@@ -87,7 +89,10 @@ impl Source {
         transactions: BlockTransactions<AnyRpcTransaction>,
     ) -> Result<Vec<AnyTransactionReceipt>> {
         let mut tasks = Vec::new();
-        for tx in transactions.as_transactions().unwrap() {
+        let transactions = transactions.as_transactions().ok_or_else(|| {
+            CollectError::CollectError("block has no full transactions".to_string())
+        })?;
+        for tx in transactions {
             let tx_hash = tx.tx_hash();
             let source = self.clone();
             let task: task::JoinHandle<std::result::Result<AnyTransactionReceipt, CollectError>> =
@@ -115,8 +120,8 @@ impl Source {
 
 const DEFAULT_INNER_REQUEST_SIZE: u64 = 100;
 const DEFAULT_MAX_RETRIES: u32 = 5;
-const DEFAULT_INTIAL_BACKOFF: u64 = 5;
-const DEFAULT_COMPUTE_UNITS_PER_SECOND: u64 = 100_000;
+const DEFAULT_INITIAL_BACKOFF: u64 = 500;
+const DEFAULT_COMPUTE_UNITS_PER_SECOND: u64 = 50;
 const DEFAULT_MAX_CONCURRENT_CHUNKS: u64 = 4;
 const DEFAULT_MAX_CONCURRENT_REQUESTS: u64 = 100;
 
@@ -153,7 +158,7 @@ impl Default for SourceOptions {
         Self {
             rpc_url: String::new(),
             max_retries: DEFAULT_MAX_RETRIES,
-            initial_backoff: DEFAULT_INTIAL_BACKOFF,
+            initial_backoff: DEFAULT_INITIAL_BACKOFF,
             compute_units_per_second: DEFAULT_COMPUTE_UNITS_PER_SECOND,
             requests_per_second: None,
             max_concurrent_requests: Some(DEFAULT_MAX_CONCURRENT_REQUESTS),
@@ -189,9 +194,9 @@ impl Source {
                 .allow_burst(std::num::NonZeroU32::new(1)?);
             Some(RateLimiter::direct(quota))
         });
-        let semaphore = options
-            .max_concurrent_requests
-            .map(|max| Semaphore::new(usize::try_from(max).unwrap_or(usize::MAX)));
+        let semaphore = options.max_concurrent_requests.filter(|max| *max > 0).map(|max| {
+            Semaphore::new(usize::try_from(max).unwrap_or(usize::MAX).min(Semaphore::MAX_PERMITS))
+        });
 
         Ok(Source {
             provider,
@@ -215,36 +220,7 @@ impl Source {
         let rpc_url: String = rpc_url
             .or_else(|| std::env::var("ETH_RPC_URL").ok())
             .ok_or_else(|| CollectError::CollectError("must provide an rpc url".to_string()))?;
-        let rpc_url = normalize_rpc_url(&rpc_url)?;
-        let parsed_rpc_url: Url = rpc_url
-            .parse()
-            .map_err(|_| CollectError::CollectError("rpc url is not valid".to_string()))?;
-        let provider = RootProvider::<AnyNetwork>::new_http(parsed_rpc_url);
-        let chain_id = provider
-            .get_chain_id()
-            .await
-            .map_err(|_| CollectError::RPCError("could not get chain_id".to_string()))?;
-
-        let rate_limiter = None;
-        let semaphore = None;
-
-        let source = Source {
-            provider,
-            chain_id,
-            inner_request_size: DEFAULT_INNER_REQUEST_SIZE,
-            max_concurrent_chunks: Some(DEFAULT_MAX_CONCURRENT_CHUNKS),
-            rpc_url,
-            labels: SourceLabels {
-                max_concurrent_requests: Some(DEFAULT_MAX_CONCURRENT_REQUESTS),
-                max_requests_per_second: Some(0),
-                max_retries: Some(DEFAULT_MAX_RETRIES),
-                initial_backoff: Some(DEFAULT_INTIAL_BACKOFF),
-            },
-            rate_limiter: rate_limiter.into(),
-            semaphore: semaphore.into(),
-        };
-
-        Ok(source)
+        Source::connect(SourceOptions::new(rpc_url)).await
     }
 
     // /// set rate limit

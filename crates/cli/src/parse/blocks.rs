@@ -395,8 +395,10 @@ mod tests {
     use std::path::PathBuf;
 
     use alloy::{
-        network::AnyNetwork, providers::IpcConnect, providers::RootProvider,
-        rpc::client::ClientBuilder, transports::ipc::MockIpcServer,
+        network::AnyNetwork,
+        providers::{IpcConnect, RootProvider},
+        rpc::client::ClientBuilder,
+        transports::ipc::MockIpcServer,
     };
 
     use super::*;

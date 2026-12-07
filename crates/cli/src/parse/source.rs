@@ -10,7 +10,11 @@ pub(crate) async fn parse_source(args: &Args) -> Result<Source, ParseError> {
         initial_backoff: args.initial_backoff,
         compute_units_per_second: args.compute_units_per_second,
         requests_per_second: args.requests_per_second,
-        max_concurrent_requests: args.max_concurrent_requests,
+        max_concurrent_requests: match args.max_concurrent_requests {
+            Some(0) => None,
+            Some(max) => Some(max),
+            None => SourceOptions::default().max_concurrent_requests,
+        },
         max_concurrent_chunks: match args.max_concurrent_chunks {
             Some(0) => None,
             Some(max) => Some(max),
