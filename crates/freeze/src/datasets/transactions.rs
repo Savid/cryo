@@ -402,14 +402,17 @@ fn bytes(fields: &OtherFields, name: &str) -> Option<Vec<u8>> {
 /// transaction pays the gas price it signed, and a dynamic fee transaction pays the base fee plus
 /// the lower of its priority cap and what is left under its fee cap. A transaction of any other
 /// type is priced by its receipt, which is what the node charged it, because its fee fields are
-/// not the ones the Ethereum envelope signs.
+/// not the ones the Ethereum envelope signs, and by the gas price it declares when no receipt was
+/// fetched.
 pub(crate) fn get_gas_price(
     block: &AnyRpcBlock,
     tx: &AnyRpcTransaction,
     receipt: Option<&AnyTransactionReceipt>,
 ) -> Option<u64> {
     let AnyTxEnvelope::Ethereum(envelope) = tx.inner.inner.inner() else {
-        return receipt.map(|receipt| receipt.effective_gas_price as u64)
+        return receipt
+            .map(|receipt| receipt.effective_gas_price as u64)
+            .or_else(|| ConsensusTransaction::gas_price(tx).map(|gas_price| gas_price as u64))
     };
     match envelope.ty() {
         0 | 1 => envelope.gas_price().map(|gas_price| gas_price as u64),
@@ -571,6 +574,19 @@ mod tests {
             columns.to_address,
             vec![Some(hex_to_vec("4200000000000000000000000000000000000015"))]
         );
+    }
+
+    #[test]
+    fn an_unknown_type_without_a_receipt_falls_back_to_the_gas_price_it_declares() {
+        let deposit: serde_json::Value = serde_json::from_str(DEPOSIT).unwrap();
+        let mut deposit = deposit;
+        deposit.as_object_mut().unwrap().insert("gasPrice".into(), "0x7".into());
+        let schema = schema();
+        let tx: AnyRpcTransaction = serde_json::from_value(deposit).unwrap();
+        let gas_price = get_gas_price(&block(), &tx, None);
+
+        assert_eq!(gas_price, Some(7));
+        assert!(!schema.columns().is_empty());
     }
 
     #[test]
