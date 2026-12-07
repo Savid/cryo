@@ -1,6 +1,9 @@
 /// address appearances
 pub mod address_appearances;
 /// bal balance changes
+/// bal accounts
+pub mod bal_accounts;
+/// bal balance changes
 pub mod bal_balance_changes;
 /// bal code changes
 pub mod bal_code_changes;
@@ -84,6 +87,7 @@ pub mod transactions;
 pub mod vm_traces;
 
 pub use address_appearances::*;
+pub use bal_accounts::*;
 pub use bal_balance_changes::*;
 pub use bal_code_changes::*;
 pub use bal_nonce_changes::*;

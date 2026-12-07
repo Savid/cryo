@@ -5,6 +5,7 @@ use std::collections::HashMap;
 /// EIP-7928 block access list datasets, collected with one `eth_getBlockAccessList` call per block
 #[derive(Default)]
 pub struct BlockAccessLists(
+    bal_accounts::BalAccounts,
     bal_balance_changes::BalBalanceChanges,
     bal_code_changes::BalCodeChanges,
     bal_nonce_changes::BalNonceChanges,
@@ -18,8 +19,11 @@ impl ToDataFrames for BlockAccessLists {
         schemas: &HashMap<Datatype, Table>,
         chain_id: u64,
     ) -> R<HashMap<Datatype, DataFrame>> {
-        let BlockAccessLists(balances, codes, nonces, storages, storage_reads) = self;
+        let BlockAccessLists(accounts, balances, codes, nonces, storages, storage_reads) = self;
         let mut output = HashMap::new();
+        if schemas.contains_key(&Datatype::BalAccounts) {
+            output.extend(accounts.create_dfs(schemas, chain_id)?);
+        }
         if schemas.contains_key(&Datatype::BalBalanceChanges) {
             output.extend(balances.create_dfs(schemas, chain_id)?);
         }
@@ -67,7 +71,10 @@ fn process_block_access_lists(
     columns: &mut BlockAccessLists,
     schemas: &Schemas,
 ) -> R<()> {
-    let BlockAccessLists(balances, codes, nonces, storages, storage_reads) = columns;
+    let BlockAccessLists(accounts, balances, codes, nonces, storages, storage_reads) = columns;
+    if schemas.contains_key(&Datatype::BalAccounts) {
+        bal_accounts::process_bal_accounts(response, accounts, schemas)?;
+    }
     if schemas.contains_key(&Datatype::BalBalanceChanges) {
         bal_balance_changes::process_bal_balance_changes(response, balances, schemas)?;
     }

@@ -29,6 +29,7 @@ impl MultiDatatype {
     pub fn datatypes(&self) -> Vec<Datatype> {
         match &self {
             MultiDatatype::BlockAccessLists => vec![
+                Datatype::BalAccounts,
                 Datatype::BalBalanceChanges,
                 Datatype::BalCodeChanges,
                 Datatype::BalNonceChanges,

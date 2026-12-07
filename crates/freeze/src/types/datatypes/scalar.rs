@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 define_datatypes!(
     AddressAppearances,
+    BalAccounts,
     BalBalanceChanges,
     BalCodeChanges,
     BalNonceChanges,
