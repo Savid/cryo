@@ -1148,7 +1148,15 @@ impl Source {
     }
 
     fn map_err<T>(res: ::core::result::Result<T, RpcError<TransportErrorKind>>) -> Result<T> {
-        res.map_err(CollectError::ProviderError)
+        res.map_err(|error| {
+            // 4444 is the code execution-apis reserves for history a node has pruned, on every
+            // method that reads a past block, see src/eth/block.yaml
+            if error.as_error_resp().is_some_and(|response| response.code == 4444) {
+                CollectError::DataUnavailable(format!("the node has pruned this history: {error}"))
+            } else {
+                CollectError::ProviderError(error)
+            }
+        })
     }
 }
 
@@ -1223,6 +1231,15 @@ mod tests {
                 "error {code} gave {error:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn pruned_history_is_unavailable_on_every_method_that_reads_a_block() {
+        let source = source_failing_with(4444).await;
+
+        let error = source.get_block(1, BlockTransactionsKind::Hashes).await.expect_err("an error");
+
+        assert!(matches!(error, CollectError::DataUnavailable(_)), "got {error:?}");
     }
 
     #[tokio::test]
