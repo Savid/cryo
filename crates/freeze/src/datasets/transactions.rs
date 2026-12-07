@@ -290,10 +290,12 @@ impl<'a> TransactionView<'a> {
             AnyTxEnvelope::Unknown(envelope) => {
                 let fields = envelope.inner.fields();
                 if envelope.ty() == TxEip8141::tx_type() &&
-                    let Ok(value) = serde_json::to_value(fields) &&
-                    let Ok(frame) = serde_json::from_value::<TxEip8141>(value)
+                    let Ok(mut value) = serde_json::to_value(fields)
                 {
-                    return Self::Frame(Box::new(frame))
+                    nest_frame_limits(&mut value);
+                    if let Ok(frame) = serde_json::from_value::<TxEip8141>(value) {
+                        return Self::Frame(Box::new(frame))
+                    }
                 }
                 Self::Unknown(fields)
             }
@@ -381,6 +383,31 @@ impl<'a> TransactionView<'a> {
             Self::Ethereum(envelope) => Some((*envelope).eip2718_encoded_length() as u32),
             Self::Frame(frame) => Some(frame.encode_2718_len() as u32),
             Self::Unknown(_) => None,
+        }
+    }
+}
+
+/// Moves a frame's gas limits under the `limits` object `alloy_eips::eip8141::Frame` expects.
+///
+/// Execution clients name them next to the frame instead, as `executionGas` and `stateGas` or as
+/// `gasLimit` and `stateGasLimit`.
+fn nest_frame_limits(transaction: &mut serde_json::Value) {
+    let Some(frames) = transaction.get_mut("frames").and_then(serde_json::Value::as_array_mut)
+    else {
+        return
+    };
+    for frame in frames {
+        let Some(frame) = frame.as_object_mut() else { continue };
+        if frame.contains_key("limits") {
+            continue
+        }
+        let execution = ["executionGas", "gasLimit"].iter().find_map(|name| frame.remove(*name));
+        let state = ["stateGas", "stateGasLimit"].iter().find_map(|name| frame.remove(*name));
+        if let (Some(execution), Some(state)) = (execution, state) {
+            frame.insert(
+                "limits".to_string(),
+                serde_json::json!({ "execution": execution, "state": state }),
+            );
         }
     }
 }
@@ -645,6 +672,48 @@ mod tests {
         assert_eq!(columns.gas_price, vec![Some(1_000_000_000)]);
         assert_eq!(columns.r, vec![None]);
         assert_eq!(columns.nonce, vec![7]);
+    }
+
+    // execution clients name a frame's gas limits next to the frame instead of under `limits`
+    #[test]
+    fn a_frame_transaction_with_flat_gas_limits_still_decodes() {
+        use alloy::{
+            consensus::TxEip8141,
+            eips::eip8141::{Frame, FrameLimits},
+            primitives::address,
+        };
+
+        let sender = address!("14a730f64980003df6f82f70c6083cf31e25b5e7");
+        let nested = TxEip8141 {
+            chain_id: 1,
+            nonce: 7,
+            sender,
+            frames: vec![Frame {
+                limits: FrameLimits { execution: 50_000, state: 1_000 },
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let mut json = serde_json::to_value(&nested).unwrap();
+        let frame = json["frames"][0].as_object_mut().unwrap();
+        frame.remove("limits");
+        frame.insert("executionGas".into(), "0xc350".into());
+        frame.insert("stateGas".into(), "0x3e8".into());
+        let object = json.as_object_mut().unwrap();
+        object.insert("type".into(), "0x6".into());
+        object.insert("from".into(), "0x14a730f64980003df6f82f70c6083cf31e25b5e7".into());
+        object.insert(
+            "hash".into(),
+            "0x5452dd04188e3d0c0d97c39cd3e139319e0fddfb0687cdccc0deb26a163db3dc".into(),
+        );
+        object.insert("blockNumber".into(), "0x2000000".into());
+        object.insert("transactionIndex".into(), "0x0".into());
+
+        let columns = collect(&json.to_string(), Some(receipt("0x3b9aca00")));
+
+        assert_eq!(columns.gas_limit, vec![Some(nested.gas_limit())]);
+        assert_eq!(columns.to_address, vec![None]);
     }
 
     fn hex_to_vec(hex: &str) -> Vec<u8> {

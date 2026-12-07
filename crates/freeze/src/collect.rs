@@ -2,6 +2,11 @@ use crate::{CollectError, Query, Source, collect_partition};
 use polars::prelude::*;
 
 /// collect single dataframe
+///
+/// The blocks of a partition are fetched concurrently and their rows are concatenated as the
+/// requests finish, so rows of different blocks come back in no particular order. The rows of one
+/// block stay together and keep their own order. To get a deterministic order, give the datatype's
+/// schema sort columns, which is what the cryo CLI does with [`Datatype::default_sort`].
 pub async fn collect(query: Arc<Query>, source: Arc<Source>) -> Result<DataFrame, CollectError> {
     query.is_valid()?;
     let datatype = if query.datatypes.len() != 1 {
