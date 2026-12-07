@@ -101,7 +101,7 @@ pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &T
 
     store!(schema, columns, block_hash, Some(block.header.hash.to_vec()));
     store!(schema, columns, parent_hash, block.header.parent_hash.0.to_vec());
-    store!(schema, columns, uncles_hash, block.uncles.iter().flat_map(|s| s.to_vec()).collect());
+    store!(schema, columns, uncles_hash, block.header.ommers_hash.to_vec());
     store!(schema, columns, author, Some(block.header.beneficiary.to_vec()));
     store!(schema, columns, state_root, block.header.state_root.0.to_vec());
     store!(schema, columns, transactions_root, block.header.transactions_root.0.to_vec());
@@ -225,5 +225,14 @@ mod tests {
         assert_eq!(columns.block_access_list_hash, vec![None]);
         assert_eq!(columns.slot_number, vec![None]);
         assert_eq!(columns.extra_data, vec![vec![0x12, 0x34]]);
+        // the header's sha3Uncles, which a block without uncles still has
+        assert_eq!(
+            columns.uncles_hash[0].as_slice(),
+            &[
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x02
+            ]
+        );
     }
 }
