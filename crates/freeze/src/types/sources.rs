@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use alloy::{
-    eips::BlockNumberOrTag,
+    eips::{BlockNumberOrTag, eip7928::BlockAccessList},
     network::{
         AnyNetwork, AnyRpcBlock, AnyRpcTransaction, AnyTransactionReceipt, TransactionResponse,
     },
@@ -463,6 +463,50 @@ impl Source {
     ) -> Result<Option<Vec<AnyTransactionReceipt>>> {
         let _permit = self.permit_request().await;
         Self::map_err(self.provider.get_block_receipts(block_num.into()).await)
+    }
+
+    /// Returns the EIP-7928 block access list of a block using `eth_getBlockAccessList`
+    ///
+    /// Nodes that are not forked to the upgrade activating EIP-7928, and nodes that have pruned
+    /// the block access list of the block, do not return a list.
+    pub async fn get_block_access_list(&self, block_num: u64) -> Result<BlockAccessList> {
+        let _permit = self.permit_request().await;
+        match self.provider.get_block_access_list(block_num.into()).await {
+            Ok(Some(block_access_list)) => Ok(block_access_list),
+            Ok(None) => Err(CollectError::CollectError(format!(
+                "eth_getBlockAccessList returned no block access list for block {block_num}"
+            ))),
+            Err(e) => Err(CollectError::CollectError(format!(
+                "eth_getBlockAccessList failed for block {block_num}: {e}"
+            ))),
+        }
+    }
+
+    /// Returns the EIP-7928 block access list of a block, along with the number of transactions
+    /// in the block when `include_transaction_count` is set
+    ///
+    /// The transaction count is what maps a block access index to a transaction index, see
+    /// [`alloy::eips::eip7928::BlockAccessIndex::phase`].
+    pub async fn get_block_access_list_of_block(
+        &self,
+        block: u32,
+        include_transaction_count: bool,
+    ) -> Result<(Option<u32>, Option<usize>, BlockAccessList)> {
+        let block_access_list = self.get_block_access_list(block as u64).await?;
+
+        let n_transactions = if include_transaction_count {
+            let transactions = self
+                .get_block(block as u64, BlockTransactionsKind::Hashes)
+                .await?
+                .ok_or(CollectError::CollectError("could not find block".to_string()))?
+                .into_inner()
+                .transactions;
+            Some(transactions.len())
+        } else {
+            None
+        };
+
+        Ok((Some(block), n_transactions, block_access_list))
     }
 
     /// Returns traces created at given block

@@ -143,32 +143,33 @@ impl AddressAppearances {
         if let Some(logs) = logs_by_tx.get(&tx_hash) {
             for log in logs.iter() {
                 if log.topics().len() >= 3
-                    && let Some(name) = name(log) {
-                        let mut from: [u8; 20] = [0; 20];
-                        from.copy_from_slice(&log.topics()[1][12..32]);
+                    && let Some(name) = name(log)
+                {
+                    let mut from: [u8; 20] = [0; 20];
+                    from.copy_from_slice(&log.topics()[1][12..32]);
 
-                        let name = &(name.to_string() + "_from");
-                        self.process_address(
-                            Address::from_slice(&from),
-                            name,
-                            block_number,
-                            &block_hash,
-                            tx_hash,
-                            schema,
-                        );
+                    let name = &(name.to_string() + "_from");
+                    self.process_address(
+                        Address::from_slice(&from),
+                        name,
+                        block_number,
+                        &block_hash,
+                        tx_hash,
+                        schema,
+                    );
 
-                        let mut to: [u8; 20] = [0; 20];
-                        to.copy_from_slice(&log.topics()[1][12..32]);
-                        let name = &(name.to_string() + "_to");
-                        self.process_address(
-                            Address::from_slice(&to),
-                            name,
-                            block_number,
-                            &block_hash,
-                            tx_hash,
-                            schema,
-                        );
-                    }
+                    let mut to: [u8; 20] = [0; 20];
+                    to.copy_from_slice(&log.topics()[1][12..32]);
+                    let name = &(name.to_string() + "_to");
+                    self.process_address(
+                        Address::from_slice(&to),
+                        name,
+                        block_number,
+                        &block_hash,
+                        tx_hash,
+                        schema,
+                    );
+                }
             }
         }
 

@@ -227,10 +227,11 @@ pub(crate) fn print_cryo_intro(
         let stats = partition.stats();
         if let Some(dim) = query.partitioned_by.first()
             && dim == &Dim::BlockNumber
-                && let Some(block_numbers) = stats.block_numbers {
-                    let chunk_size = block_numbers.chunk_size;
-                    print_bullet_indent("chunk size", chunk_size.separate_with_commas(), 4);
-                }
+            && let Some(block_numbers) = stats.block_numbers
+        {
+            let chunk_size = block_numbers.chunk_size;
+            print_bullet_indent("chunk size", chunk_size.separate_with_commas(), 4);
+        }
     }
 
     let n_datatypes = query.datatypes.len();
@@ -288,7 +289,8 @@ fn print_chunks(chunks: &[Partition], align: Option<bool>, reorg_buffer: Option<
     }
 
     // NOTE: this branch is not exhaustive
-    for (dim, dim_stats) in [(Dim::TransactionHash, stats.transactions),
+    for (dim, dim_stats) in [
+        (Dim::TransactionHash, stats.transactions),
         (Dim::CallData, stats.call_datas),
         (Dim::Address, stats.addresses),
         (Dim::Contract, stats.contracts),
@@ -298,7 +300,8 @@ fn print_chunks(chunks: &[Partition], align: Option<bool>, reorg_buffer: Option<
         (Dim::Topic0, stats.topic0s),
         (Dim::Topic1, stats.topic1s),
         (Dim::Topic2, stats.topic2s),
-        (Dim::Topic3, stats.topic3s)]
+        (Dim::Topic3, stats.topic3s),
+    ]
     .iter()
     {
         if let Some(dim_stats) = dim_stats {

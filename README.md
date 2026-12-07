@@ -284,6 +284,11 @@ Transaction specification syntax
 cryo datasets
 ─────────────
 - address_appearances
+- bal_balance_changes
+- bal_code_changes
+- bal_nonce_changes
+- bal_storage_changes
+- bal_storage_reads
 - balance_diffs
 - balance_reads
 - balances
@@ -323,6 +328,7 @@ cryo datasets
 
 dataset group names
 ───────────────────
+- block_access_lists: bal_balance_changes, bal_code_changes, bal_nonce_changes, bal_storage_changes, bal_storage_reads
 - blocks_and_transactions: blocks, transactions
 - call_trace_derivatives: contracts, native_transfers, traces
 - geth_state_diffs: geth_balance_diffs, geth_code_diffs, geth_nonce_diffs, geth_storage_diffs

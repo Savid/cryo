@@ -1,5 +1,15 @@
 /// address appearances
 pub mod address_appearances;
+/// bal balance changes
+pub mod bal_balance_changes;
+/// bal code changes
+pub mod bal_code_changes;
+/// bal nonce changes
+pub mod bal_nonce_changes;
+/// bal storage changes
+pub mod bal_storage_changes;
+/// bal storage reads
+pub mod bal_storage_reads;
 /// balance diffs
 pub mod balance_diffs;
 /// balance reads
@@ -74,6 +84,11 @@ pub mod transactions;
 pub mod vm_traces;
 
 pub use address_appearances::*;
+pub use bal_balance_changes::*;
+pub use bal_code_changes::*;
+pub use bal_nonce_changes::*;
+pub use bal_storage_changes::*;
+pub use bal_storage_reads::*;
 pub use balance_diffs::*;
 pub use balance_reads::*;
 pub use balances::*;
