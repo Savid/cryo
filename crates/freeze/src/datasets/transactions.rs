@@ -3,8 +3,7 @@ use alloy::{
     consensus::{Transaction as ConsensusTransaction, TxEip8141, TxEnvelope, Typed2718},
     eips::{eip2718::Encodable2718, eip2930::AccessListItem, eip7702::SignedAuthorization},
     network::{
-        AnyRpcBlock, AnyRpcTransaction, AnyTransactionReceipt, AnyTxEnvelope, ReceiptResponse,
-        TransactionResponse,
+        AnyRpcBlock, AnyRpcTransaction, AnyTransactionReceipt, AnyTxEnvelope, TransactionResponse,
     },
     primitives::{Address, B256, Bytes, TxKind, U128, U256},
     rpc::types::{BlockTransactions, BlockTransactionsKind},
@@ -42,7 +41,7 @@ pub struct Transactions {
     authorization_addresses: Vec<Option<Vec<u8>>>,
     authorization_nonces: Vec<Option<Vec<u8>>>,
     authorization_authorities: Vec<Option<Vec<u8>>>,
-    success: Vec<bool>,
+    success: Vec<Option<bool>>,
     n_input_bytes: Vec<u32>,
     n_input_zero_bytes: Vec<u32>,
     n_input_nonzero_bytes: Vec<u32>,
@@ -230,14 +229,20 @@ pub(crate) fn process_transaction(
     gas_price: Option<u64>,
 ) -> R<()> {
     let success = if exclude_failed | schema.has_column("success") {
-        let success = tx_success(&tx, &receipt)?;
-        if exclude_failed & !success {
+        let success = tx_success(&receipt)?;
+        if exclude_failed & (success == Some(false)) {
             return Ok(());
         }
         success
     } else {
-        false
+        None
     };
+
+    if let Some(receipt) = receipt.as_ref() &&
+        receipt.transaction_hash != tx.tx_hash()
+    {
+        return Err(err("a receipt does not belong to the transaction it was paired with"));
+    }
 
     let view = TransactionView::of(&tx);
     let input = view.input();
@@ -420,8 +425,8 @@ impl<'a> TransactionView<'a> {
         match self {
             // a legacy or access list transaction signs a gas price, not a fee cap
             Self::Ethereum(envelope) if matches!((*envelope).ty(), 0 | 1) => None,
-            Self::Ethereum(envelope) => Some((*envelope).max_fee_per_gas() as u64),
-            Self::Frame(frame) => Some(frame.max_fee_per_gas() as u64),
+            Self::Ethereum(envelope) => u64::try_from((*envelope).max_fee_per_gas()).ok(),
+            Self::Frame(frame) => u64::try_from(frame.max_fee_per_gas()).ok(),
             Self::Unknown(fields) => quantity(fields, "maxFeePerGas"),
         }
     }
@@ -429,9 +434,11 @@ impl<'a> TransactionView<'a> {
     fn max_priority_fee_per_gas(&self) -> Option<u64> {
         match self {
             Self::Ethereum(envelope) => {
-                (*envelope).max_priority_fee_per_gas().map(|value| value as u64)
+                (*envelope).max_priority_fee_per_gas().and_then(|value| u64::try_from(value).ok())
             }
-            Self::Frame(frame) => frame.max_priority_fee_per_gas().map(|value| value as u64),
+            Self::Frame(frame) => {
+                frame.max_priority_fee_per_gas().and_then(|value| u64::try_from(value).ok())
+            }
             Self::Unknown(fields) => quantity(fields, "maxPriorityFeePerGas"),
         }
     }
@@ -547,6 +554,10 @@ fn nonce(authorization: &SignedAuthorization) -> Vec<u8> {
 ///
 /// An entry whose signature does not recover, which the protocol ignores rather than rejecting the
 /// transaction for, contributes the zero address so that the column still splits by width.
+///
+/// These columns hold what a transaction signed, not what took effect: an authorisation with a
+/// stale nonce or another chain's id recovers an authority and is still never applied. The code a
+/// delegation actually wrote is in `code_diffs`.
 fn authority(authorization: &SignedAuthorization) -> Vec<u8> {
     authorization.recover_authority().unwrap_or_default().to_vec()
 }
@@ -576,30 +587,32 @@ pub(crate) fn get_gas_price(
     receipt: Option<&AnyTransactionReceipt>,
 ) -> Option<u64> {
     let AnyTxEnvelope::Ethereum(envelope) = tx.inner.inner.inner() else {
-        return receipt
-            .map(|receipt| receipt.effective_gas_price as u64)
-            .or_else(|| ConsensusTransaction::gas_price(tx).map(|gas_price| gas_price as u64))
+        return receipt.and_then(|receipt| u64::try_from(receipt.effective_gas_price).ok()).or_else(
+            || {
+                ConsensusTransaction::gas_price(tx)
+                    .and_then(|gas_price| u64::try_from(gas_price).ok())
+            },
+        )
     };
     match envelope.ty() {
-        0 | 1 => envelope.gas_price().map(|gas_price| gas_price as u64),
+        0 | 1 => envelope.gas_price().and_then(|gas_price| u64::try_from(gas_price).ok()),
         _ => {
             let base_fee_per_gas = block.header.base_fee_per_gas?;
             let priority_fee = std::cmp::min(
-                envelope.max_priority_fee_per_gas()? as u64,
-                (envelope.max_fee_per_gas() as u64).saturating_sub(base_fee_per_gas),
+                u64::try_from(envelope.max_priority_fee_per_gas()?).ok()?,
+                u64::try_from(envelope.max_fee_per_gas()).ok()?.saturating_sub(base_fee_per_gas),
             );
             Some(base_fee_per_gas + priority_fee)
         }
     }
 }
 
-fn tx_success(tx: &AnyRpcTransaction, receipt: &Option<AnyTransactionReceipt>) -> R<bool> {
-    if let Some(r) = receipt {
-        Ok(r.status())
-    } else if let (Some(1), Some(true)) = (tx.chain_id(), tx.block_number.map(|x| x < 4370000)) {
-        Err(err("could not determine status of transaction"))
-    } else {
-        Err(err("could not determine status of transaction"))
+/// whether a transaction succeeded, absent on a receipt that predates
+/// [EIP-658](https://eips.ethereum.org/EIPS/eip-658) and carries a state root instead of a status
+fn tx_success(receipt: &Option<AnyTransactionReceipt>) -> R<Option<bool>> {
+    match receipt {
+        Some(receipt) => Ok(status(receipt.inner.inner.inner.receipt.status)),
+        None => Err(err("could not determine status of transaction")),
     }
 }
 
@@ -771,6 +784,10 @@ mod tests {
 
     fn collect(tx: &str, receipt: Option<AnyTransactionReceipt>) -> Transactions {
         let tx: AnyRpcTransaction = serde_json::from_str(tx).unwrap();
+        let receipt = receipt.map(|mut receipt| {
+            receipt.transaction_hash = tx.tx_hash();
+            receipt
+        });
         let schema = schema();
         let gas_price = get_gas_price(&block(), &tx, receipt.as_ref());
         let mut columns = Transactions::default();
