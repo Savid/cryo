@@ -1,6 +1,6 @@
 use crate::*;
 use alloy::{
-    primitives::{B256, U256},
+    primitives::{Address, B256, U256, address},
     rpc::types::{Filter, Log, Topic},
     sol_types::SolEvent,
 };
@@ -71,10 +71,7 @@ impl CollectByBlock for Erc20Transfers {
         let filter = Filter { topics, ..request.ethers_log_filter()? };
         let logs = source.get_logs(&filter).await?;
 
-        Ok(logs
-            .into_iter()
-            .filter(|x| x.topics().len() == 3 && x.data().data.len() == 32)
-            .collect())
+        Ok(logs.into_iter().filter(is_erc20_transfer).collect())
     }
 
     fn transform(response: Self::Response, columns: &mut Self, query: &Arc<Query>) -> R<()> {
@@ -98,10 +95,17 @@ impl CollectByTransaction for Erc20Transfers {
     }
 }
 
+/// The address EIP-7708 emits an ETH transfer's log from.
+///
+/// Since Glamsterdam a plain ETH transfer emits a log of the same shape as an ERC-20 transfer,
+/// from this address rather than from a token, so the two are told apart by their emitter.
+const ETH_TRANSFER_LOG_ADDRESS: Address = address!("fffffffffffffffffffffffffffffffffffffffe");
+
 fn is_erc20_transfer(log: &Log) -> bool {
     log.topics().len() == 3 &&
         log.data().data.len() == 32 &&
-        log.topics()[0] == ERC20::Approval::SIGNATURE_HASH
+        log.topics()[0] == ERC20::Transfer::SIGNATURE_HASH &&
+        log.address() != ETH_TRANSFER_LOG_ADDRESS
 }
 
 /// process block into columns
