@@ -20,7 +20,7 @@ pub struct Blocks {
     gas_limit: Vec<u64>,
     extra_data: Vec<Vec<u8>>,
     logs_bloom: Vec<Option<Vec<u8>>>,
-    timestamp: Vec<u32>,
+    timestamp: Vec<Option<u32>>,
     difficulty: Vec<u64>,
     total_difficulty: Vec<Option<U256>>,
     size: Vec<Option<u64>>,
@@ -118,13 +118,13 @@ pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &T
     store!(schema, columns, gas_limit, block.header.gas_limit);
     store!(schema, columns, extra_data, block.header.extra_data.to_vec());
     store!(schema, columns, logs_bloom, Some(block.header.logs_bloom.to_vec()));
-    store!(schema, columns, timestamp, block.header.timestamp as u32);
+    store!(schema, columns, timestamp, u32::try_from(block.header.timestamp).ok());
     // a difficulty above u64::MAX, which no chain this runs against has reached, saturates rather
     // than wrapping to a small number that reads as a real difficulty
     store!(schema, columns, difficulty, block.header.difficulty.saturating_to::<u64>());
     store!(schema, columns, total_difficulty, block.header.total_difficulty);
     store!(schema, columns, base_fee_per_gas, block.header.base_fee_per_gas);
-    store!(schema, columns, size, block.header.size.map(|v| v.wrapping_to::<u64>()));
+    store!(schema, columns, size, block.header.size.and_then(|v| u64::try_from(v).ok()));
     store!(schema, columns, mix_hash, block.header.mix_hash.map(|x| x.to_vec()));
     store!(schema, columns, nonce, block.header.nonce.map(|x| x.0.to_vec()));
     store!(schema, columns, withdrawals_root, block.header.withdrawals_root.map(|x| x.0.to_vec()));

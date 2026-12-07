@@ -48,7 +48,7 @@ pub struct Transactions {
     n_rlp_bytes: Vec<Option<u32>>,
     block_hash: Vec<Vec<u8>>,
     chain_id: Vec<u64>,
-    timestamp: Vec<u32>,
+    timestamp: Vec<Option<u32>>,
     r: Vec<Option<Vec<u8>>>,
     s: Vec<Option<Vec<u8>>>,
     v: Vec<Option<bool>>,
@@ -148,6 +148,15 @@ impl CollectByBlock for Transactions {
                 vec![None; block.transactions.len()]
             };
 
+        if receipts.len() != transactions.len() {
+            return Err(CollectError::CollectError(format!(
+                "the node returned {} receipts for the {} transactions of block {}",
+                receipts.len(),
+                transactions.len(),
+                block.header.number
+            )));
+        }
+
         let transactions_with_receips = transactions.into_iter().zip(receipts).collect();
         Ok((block, transactions_with_receips, query.exclude_failed))
     }
@@ -163,7 +172,7 @@ impl CollectByBlock for Transactions {
                 columns,
                 schema,
                 exclude_failed,
-                block.header.timestamp as u32,
+                u32::try_from(block.header.timestamp).ok(),
                 gas_price,
             )?;
         }
@@ -173,7 +182,7 @@ impl CollectByBlock for Transactions {
 
 #[async_trait::async_trait]
 impl CollectByTransaction for Transactions {
-    type Response = (TransactionAndReceipt, AnyRpcBlock, bool, u32);
+    type Response = (TransactionAndReceipt, AnyRpcBlock, bool, Option<u32>);
 
     async fn extract(request: Params, source: Arc<Source>, query: Arc<Query>) -> R<Self::Response> {
         let tx_hash = request.ethers_transaction_hash()?;
@@ -197,7 +206,7 @@ impl CollectByTransaction for Transactions {
             .await?
             .ok_or(CollectError::CollectError("block not found".to_string()))?;
 
-        let timestamp = block.header.timestamp as u32;
+        let timestamp = u32::try_from(block.header.timestamp).ok();
 
         Ok(((transaction, receipt), block, query.exclude_failed, timestamp))
     }
@@ -225,7 +234,7 @@ pub(crate) fn process_transaction(
     columns: &mut Transactions,
     schema: &Table,
     exclude_failed: bool,
-    timestamp: u32,
+    timestamp: Option<u32>,
     gas_price: Option<u64>,
 ) -> R<()> {
     let success = if exclude_failed | schema.has_column("success") {
@@ -791,7 +800,7 @@ mod tests {
         let schema = schema();
         let gas_price = get_gas_price(&block(), &tx, receipt.as_ref());
         let mut columns = Transactions::default();
-        process_transaction(tx, receipt, &mut columns, &schema, false, 0, gas_price).unwrap();
+        process_transaction(tx, receipt, &mut columns, &schema, false, Some(0), gas_price).unwrap();
         columns
     }
 

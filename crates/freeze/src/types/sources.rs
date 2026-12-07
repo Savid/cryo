@@ -73,11 +73,16 @@ impl Source {
         block: &AnyRpcBlock,
     ) -> Result<Vec<AnyTransactionReceipt>> {
         let block_number = block.header.number;
-        if let Ok(Some(receipts)) = self.get_block_receipts(block_number).await {
-            return Ok(receipts);
+        match self.get_block_receipts(block_number).await {
+            Ok(Some(receipts)) => Ok(receipts),
+            // a node without the method is asked for each receipt in turn, which costs one
+            // request per transaction; any other failure is that failure
+            Ok(None) => self.get_tx_receipts(block.transactions.clone()).await,
+            Err(e) if Self::is_unimplemented(&e) => {
+                self.get_tx_receipts(block.transactions.clone()).await
+            }
+            Err(e) => Err(e),
         }
-
-        self.get_tx_receipts(block.transactions.clone()).await
     }
 
     /// Returns all receipts for vector of transactions using `eth_getTransactionReceipt`
@@ -873,14 +878,14 @@ impl Source {
             self.geth_debug_trace_block(block_number, options, include_transaction_hashes).await?;
 
         let mut calls = Vec::new();
+        let mut traced = Vec::new();
         for trace in traces.into_iter() {
-            // match trace {
-            //     GethTrace::Known(GethTraceFrame::CallTracer(call_frame)) =>
-            // calls.push(call_frame),     _ => return
-            // Err(CollectError::CollectError("invalid trace result".to_string())), }
             match trace {
                 TraceResult::Success { result, tx_hash } => match result {
-                    GethTrace::CallTracer(frame) => calls.push(frame),
+                    GethTrace::CallTracer(frame) => {
+                        calls.push(frame);
+                        traced.push(tx_hash.map(|hash| hash.to_vec()));
+                    }
                     _ => {
                         return Err(CollectError::CollectError(format!(
                             "invalid trace result in tx {:?}",
@@ -896,6 +901,19 @@ impl Source {
                 }
             }
         }
+
+        if txs.len() != calls.len() {
+            return Err(CollectError::CollectError(format!(
+                "the node traced {} of the {} transactions of block {block_number}",
+                calls.len(),
+                txs.len()
+            )));
+        }
+
+        // a trace names the transaction it is of, so the traces are read by what the node called
+        // them rather than lined up against a separately fetched block by position
+        let txs = if traced.iter().all(Option::is_some) { traced } else { txs };
+
         Ok((block, txs, calls))
     }
 

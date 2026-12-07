@@ -36,6 +36,23 @@ impl CollectByBlock for Receipts {
     async fn extract(request: Params, source: Arc<Source>, _: Arc<Query>) -> R<Self::Response> {
         let block_number = request.block_number()?;
         match source.get_block_receipts(block_number).await {
+            // a node that does not have the block answers with no receipts, which is also the
+            // honest answer for a block with no transactions, so the block decides which it was
+            Ok(Some(receipts)) if receipts.is_empty() => {
+                let block = source
+                    .get_block(block_number, BlockTransactionsKind::Hashes)
+                    .await?
+                    .ok_or(CollectError::CollectError("block not found".to_string()))?;
+                if block.transactions.is_empty() {
+                    Ok(receipts)
+                } else {
+                    Err(CollectError::CollectError(format!(
+                        "the node returned no receipts for the {} transactions of block \
+                         {block_number}",
+                        block.transactions.len()
+                    )))
+                }
+            }
             Ok(Some(receipts)) => Ok(receipts),
             Ok(None) => Err(CollectError::DataUnavailable(format!(
                 "eth_getBlockReceipts returned no receipts for block {block_number}"
