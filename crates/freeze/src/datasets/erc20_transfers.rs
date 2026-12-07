@@ -99,7 +99,9 @@ impl CollectByTransaction for Erc20Transfers {
 ///
 /// Since Glamsterdam a plain ETH transfer emits a log of the same shape as an ERC-20 transfer,
 /// from this address rather than from a token, so the two are told apart by their emitter.
-const ETH_TRANSFER_LOG_ADDRESS: Address = address!("fffffffffffffffffffffffffffffffffffffffe");
+/// the system address EIP-7708 ETH transfer logs are emitted from, which no ERC-20 token uses
+pub(crate) const ETH_TRANSFER_LOG_ADDRESS: Address =
+    address!("fffffffffffffffffffffffffffffffffffffffe");
 
 fn is_erc20_transfer(log: &Log) -> bool {
     log.topics().len() == 3 &&

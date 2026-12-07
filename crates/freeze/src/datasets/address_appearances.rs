@@ -113,8 +113,8 @@ impl CollectByTransaction for AddressAppearances {
 }
 
 fn name(log: &Log) -> Option<&'static str> {
-    let event = log.topic0().unwrap();
-    if event == *ERC20::Transfer::SIGNATURE_HASH {
+    let event = log.topic0()?;
+    if *event == *ERC20::Transfer::SIGNATURE_HASH && log.address() != ETH_TRANSFER_LOG_ADDRESS {
         if !log.data().data.is_empty() {
             Some("erc20_transfer")
         } else if log.topics().len() == 4 {
@@ -159,7 +159,7 @@ impl AddressAppearances {
                     );
 
                     let mut to: [u8; 20] = [0; 20];
-                    to.copy_from_slice(&log.topics()[1][12..32]);
+                    to.copy_from_slice(&log.topics()[2][12..32]);
                     let name = &(name.to_string() + "_to");
                     self.process_address(
                         Address::from_slice(&to),
