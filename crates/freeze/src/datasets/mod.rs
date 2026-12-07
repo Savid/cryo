@@ -47,6 +47,8 @@ pub mod erc721_transfers;
 pub mod eth_calls;
 /// four byte counts
 pub mod four_byte_counts;
+/// gas dimensions
+pub mod gas_dimensions;
 /// geth balance diffs
 pub mod geth_balance_diffs;
 /// geth calls
@@ -114,6 +116,7 @@ pub use erc721_metadata::*;
 pub use erc721_transfers::*;
 pub use eth_calls::*;
 pub use four_byte_counts::*;
+pub use gas_dimensions::*;
 pub use geth_balance_diffs::*;
 pub use geth_calls::*;
 pub use geth_code_diffs::*;

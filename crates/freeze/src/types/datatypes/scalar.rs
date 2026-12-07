@@ -27,6 +27,7 @@ define_datatypes!(
     Erc721Transfers,
     EthCalls,
     FourByteCounts,
+    GasDimensions,
     GethCalls,
     GethCodeDiffs,
     GethBalanceDiffs,

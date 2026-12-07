@@ -861,14 +861,14 @@ impl Source {
         &self,
         block_number: u32,
         include_transaction_hashes: bool,
+        config: CallConfig,
     ) -> Result<(Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>)> {
         let tracer = GethDebugTracerType::BuiltInTracer(GethDebugBuiltInTracerType::CallTracer);
         // let config = GethDebugTracerConfig::BuiltInTracer(
         //     GethDebugBuiltInTracerConfig::CallTracer(CallConfig { ..Default::default() }),
         // );
-        let options = GethDebugTracingOptions::default()
-            .with_tracer(tracer)
-            .with_call_config(CallConfig::default());
+        let options =
+            GethDebugTracingOptions::default().with_tracer(tracer).with_call_config(config);
         let (block, txs, traces) =
             self.geth_debug_trace_block(block_number, options, include_transaction_hashes).await?;
 
@@ -1075,14 +1075,14 @@ impl Source {
         &self,
         transaction_hash: Vec<u8>,
         include_block_number: bool,
+        config: CallConfig,
     ) -> Result<(Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>)> {
         let tracer = GethDebugTracerType::BuiltInTracer(GethDebugBuiltInTracerType::CallTracer);
         // let config = GethDebugTracerConfig::BuiltInTracer(
         //     GethDebugBuiltInTracerConfig::CallTracer(CallConfig { ..Default::default() }),
         // );
-        let options = GethDebugTracingOptions::default()
-            .with_tracer(tracer)
-            .with_call_config(CallConfig::default());
+        let options =
+            GethDebugTracingOptions::default().with_tracer(tracer).with_call_config(config);
         let (block, txs, traces) = self
             .geth_debug_trace_transaction(transaction_hash, options, include_block_number)
             .await?;

@@ -260,6 +260,7 @@ Transaction specification syntax
 cryo datasets
 ─────────────
 - address_appearances
+- bal_accounts
 - bal_balance_changes
 - bal_code_changes
 - bal_nonce_changes
@@ -282,6 +283,7 @@ cryo datasets
 - erc721_transfers
 - eth_calls
 - four_byte_counts (alias = 4byte_counts)
+- gas_dimensions
 - geth_calls
 - geth_code_diffs
 - geth_balance_diffs
@@ -294,6 +296,7 @@ cryo datasets
 - nonce_diffs
 - nonce_reads
 - nonces
+- receipts
 - slots (alias = storages)
 - storage_diffs (alias = slot_diffs)
 - storage_reads (alias = slot_reads)
@@ -301,10 +304,11 @@ cryo datasets
 - trace_calls
 - transactions (alias = txs)
 - vm_traces (alias = opcode_traces)
+- withdrawals
 
 dataset group names
 ───────────────────
-- block_access_lists: bal_balance_changes, bal_code_changes, bal_nonce_changes, bal_storage_changes, bal_storage_reads
+- block_access_lists: bal_accounts, bal_balance_changes, bal_code_changes, bal_nonce_changes, bal_storage_changes, bal_storage_reads
 - blocks_and_transactions: blocks, transactions
 - call_trace_derivatives: contracts, native_transfers, traces
 - geth_state_diffs: geth_balance_diffs, geth_code_diffs, geth_nonce_diffs, geth_storage_diffs
