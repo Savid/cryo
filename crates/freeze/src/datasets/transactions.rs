@@ -433,3 +433,205 @@ fn tx_success(tx: &AnyRpcTransaction, receipt: &Option<AnyTransactionReceipt>) -
         Err(err("could not determine status of transaction"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ColumnEncoding, Datatype, U256Type};
+
+    const DEPOSIT: &str = r#"{
+        "type": "0x7e",
+        "sourceHash": "0x2a81c2f75a49879d32c6315accb2b386c264c792c51f7ba01817cd86f0e31a7a",
+        "from": "0xdeaddeaddeaddeaddeaddeaddeaddeaddead0001",
+        "to": "0x4200000000000000000000000000000000000015",
+        "mint": "0x0",
+        "value": "0x0",
+        "gas": "0xf4240",
+        "input": "0x0989",
+        "hash": "0x5452dd04188e3d0c0d97c39cd3e139319e0fddfb0687cdccc0deb26a163db3dc",
+        "blockHash": "0xb8488c9272c547c45e63ea76cc2d1c927c8f888e2721f790b14db996b6cc6aca",
+        "blockNumber": "0x2000000",
+        "transactionIndex": "0x0",
+        "nonce": "0x2000002"
+    }"#;
+
+    const DYNAMIC_FEE: &str = r#"{
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0x14a730f64980003df6f82f70c6083cf31e25b5e7",
+        "to": "0xf1daa8021ebb6e4bd8baee3da1ef4e8a61ae93d4",
+        "value": "0x2a",
+        "gas": "0x5208",
+        "input": "0x00188308",
+        "nonce": "0x1",
+        "maxFeePerGas": "0x3b9aca00",
+        "maxPriorityFeePerGas": "0x3b9ac9ff",
+        "accessList": [],
+        "r": "0x1",
+        "s": "0x2",
+        "yParity": "0x1",
+        "hash": "0xfb121a2fc6a6a44879e3e8d9ef6ad51295036d996b838c8ccc5f5f5df649ebc5",
+        "blockHash": "0xb8488c9272c547c45e63ea76cc2d1c927c8f888e2721f790b14db996b6cc6aca",
+        "blockNumber": "0x2000000",
+        "transactionIndex": "0x1"
+    }"#;
+
+    fn receipt(effective_gas_price: &str) -> AnyTransactionReceipt {
+        let json = format!(
+            r#"{{
+                "type": "0x2",
+                "status": "0x1",
+                "cumulativeGasUsed": "0xb44c",
+                "logs": [],
+                "logsBloom": "0x{}",
+                "transactionHash": "0x5452dd04188e3d0c0d97c39cd3e139319e0fddfb0687cdccc0deb26a163db3dc",
+                "transactionIndex": "0x0",
+                "blockHash": "0xb8488c9272c547c45e63ea76cc2d1c927c8f888e2721f790b14db996b6cc6aca",
+                "blockNumber": "0x2000000",
+                "gasUsed": "0xb44c",
+                "effectiveGasPrice": "{effective_gas_price}",
+                "from": "0xdeaddeaddeaddeaddeaddeaddeaddeaddead0001",
+                "to": "0x4200000000000000000000000000000000000015",
+                "contractAddress": null
+            }}"#,
+            "0".repeat(512)
+        );
+        serde_json::from_str(&json).unwrap()
+    }
+
+    fn schema() -> Table {
+        Datatype::Transactions
+            .table_schema(
+                &[U256Type::String],
+                &ColumnEncoding::Hex,
+                &Some(vec!["all".to_string()]),
+                &None,
+                &None,
+                None,
+                None,
+            )
+            .unwrap()
+    }
+
+    const BLOCK: &str = r#"{
+        "hash": "0xb8488c9272c547c45e63ea76cc2d1c927c8f888e2721f790b14db996b6cc6aca",
+        "parentHash": "0x0000000000000000000000000000000000000000000000000000000000000001",
+        "sha3Uncles": "0x0000000000000000000000000000000000000000000000000000000000000002",
+        "miner": "0x4200000000000000000000000000000000000015",
+        "stateRoot": "0x0000000000000000000000000000000000000000000000000000000000000003",
+        "transactionsRoot": "0x0000000000000000000000000000000000000000000000000000000000000004",
+        "receiptsRoot": "0x0000000000000000000000000000000000000000000000000000000000000005",
+        "logsBloom": "0xBLOOM",
+        "difficulty": "0x0",
+        "number": "0x2000000",
+        "gasLimit": "0x1c9c380",
+        "gasUsed": "0xb44c",
+        "timestamp": "0x688a5ce3",
+        "extraData": "0x",
+        "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000006",
+        "nonce": "0x0000000000000000",
+        "baseFeePerGas": "0x1",
+        "blobGasUsed": "0xe0000",
+        "excessBlobGas": "0x7a5c0c",
+        "blockAccessListHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
+        "slotNumber": "0xb32693",
+        "transactions": [],
+        "uncles": []
+    }"#;
+
+    fn block() -> AnyRpcBlock {
+        serde_json::from_str(&BLOCK.replace("BLOOM", &"0".repeat(512))).unwrap()
+    }
+
+    fn collect(tx: &str, receipt: Option<AnyTransactionReceipt>) -> Transactions {
+        let tx: AnyRpcTransaction = serde_json::from_str(tx).unwrap();
+        let schema = schema();
+        let gas_price = get_gas_price(&block(), &tx, receipt.as_ref());
+        let mut columns = Transactions::default();
+        process_transaction(tx, receipt, &mut columns, &schema, false, 0, gas_price).unwrap();
+        columns
+    }
+
+    // an OP deposit is a type the Ethereum envelope does not know and carries no fee fields
+    #[test]
+    fn a_transaction_of_an_unknown_type_leaves_the_fields_it_lacks_null() {
+        let columns = collect(DEPOSIT, Some(receipt("0x0")));
+
+        assert_eq!(columns.gas_limit, vec![Some(1_000_000)]);
+        assert_eq!(columns.max_fee_per_gas, vec![None]);
+        assert_eq!(columns.max_priority_fee_per_gas, vec![None]);
+        assert_eq!(columns.gas_price, vec![Some(0)]);
+        assert_eq!(columns.transaction_type, vec![0x7e]);
+        assert_eq!(columns.nonce, vec![0x200_0002]);
+        assert_eq!(columns.n_rlp_bytes, vec![None]);
+        assert_eq!(columns.r, vec![None]);
+        assert_eq!(columns.s, vec![None]);
+        assert_eq!(columns.v, vec![None]);
+        assert_eq!(
+            columns.to_address,
+            vec![Some(hex_to_vec("4200000000000000000000000000000000000015"))]
+        );
+    }
+
+    #[test]
+    fn a_dynamic_fee_transaction_keeps_its_signed_fields() {
+        let columns = collect(DYNAMIC_FEE, Some(receipt("0x0")));
+
+        assert_eq!(columns.gas_limit, vec![Some(21_000)]);
+        assert_eq!(columns.max_fee_per_gas, vec![Some(1_000_000_000)]);
+        assert_eq!(columns.max_priority_fee_per_gas, vec![Some(999_999_999)]);
+        assert_eq!(columns.value, vec![U256::from(42)]);
+        assert_eq!(columns.n_input_bytes, vec![4]);
+        assert!(columns.n_rlp_bytes[0].is_some());
+        assert_eq!(columns.v, vec![Some(true)]);
+        // the base fee plus the lower of the priority cap and what is left under the fee cap
+        assert_eq!(columns.gas_price, vec![Some(1_000_000_000)]);
+    }
+
+    // a frame transaction calls one target per frame, so it has no single recipient
+    #[test]
+    fn a_frame_transaction_has_no_recipient_and_a_derived_gas_limit() {
+        use alloy::{
+            consensus::TxEip8141,
+            eips::eip8141::{Frame, FrameLimits},
+            primitives::address,
+        };
+
+        let frame = Frame {
+            limits: FrameLimits { execution: 50_000, state: 1_000 },
+            value: U256::from(123),
+            ..Default::default()
+        };
+        let tx = TxEip8141 {
+            chain_id: 1,
+            nonce: 7,
+            sender: address!("14a730f64980003df6f82f70c6083cf31e25b5e7"),
+            frames: vec![frame],
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(&tx).unwrap();
+        let object = json.as_object_mut().unwrap();
+        object.insert("type".into(), "0x6".into());
+        object.insert("from".into(), "0x14a730f64980003df6f82f70c6083cf31e25b5e7".into());
+        object.insert(
+            "hash".into(),
+            "0x5452dd04188e3d0c0d97c39cd3e139319e0fddfb0687cdccc0deb26a163db3dc".into(),
+        );
+        object.insert("blockNumber".into(), "0x2000000".into());
+        object.insert("transactionIndex".into(), "0x0".into());
+
+        let columns = collect(&json.to_string(), Some(receipt("0x3b9aca00")));
+
+        assert_eq!(columns.to_address, vec![None]);
+        assert_eq!(columns.gas_limit, vec![Some(tx.gas_limit())]);
+        assert_eq!(columns.value, vec![U256::ZERO]);
+        assert_eq!(columns.n_input_bytes, vec![0]);
+        assert_eq!(columns.gas_price, vec![Some(1_000_000_000)]);
+        assert_eq!(columns.r, vec![None]);
+        assert_eq!(columns.nonce, vec![7]);
+    }
+
+    fn hex_to_vec(hex: &str) -> Vec<u8> {
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    }
+}

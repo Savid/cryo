@@ -137,3 +137,93 @@ pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &T
     store!(schema, columns, slot_number, block.header.slot_number);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ColumnEncoding, Datatype, U256Type};
+
+    const BLOCK: &str = r#"{
+        "hash": "0xb8488c9272c547c45e63ea76cc2d1c927c8f888e2721f790b14db996b6cc6aca",
+        "parentHash": "0x0000000000000000000000000000000000000000000000000000000000000001",
+        "sha3Uncles": "0x0000000000000000000000000000000000000000000000000000000000000002",
+        "miner": "0x4200000000000000000000000000000000000015",
+        "stateRoot": "0x0000000000000000000000000000000000000000000000000000000000000003",
+        "transactionsRoot": "0x0000000000000000000000000000000000000000000000000000000000000004",
+        "receiptsRoot": "0x0000000000000000000000000000000000000000000000000000000000000005",
+        "logsBloom": "0xBLOOM",
+        "difficulty": "0x0",
+        "number": "0xbb7c01",
+        "gasLimit": "0x1c9c380",
+        "gasUsed": "0xb44c",
+        "timestamp": "0x688a5ce3",
+        "extraData": "0x1234",
+        "transactions": [],
+        "uncles": []
+    }"#;
+
+    fn block(fields: &[(&str, serde_json::Value)]) -> AnyRpcBlock {
+        let mut json: serde_json::Value =
+            serde_json::from_str(&BLOCK.replace("BLOOM", &"0".repeat(512))).unwrap();
+        let object = json.as_object_mut().unwrap();
+        for (name, value) in fields {
+            object.insert((*name).to_string(), value.clone());
+        }
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn collect(block: AnyRpcBlock) -> Blocks {
+        let schema = Datatype::Blocks
+            .table_schema(
+                &[U256Type::String],
+                &ColumnEncoding::Hex,
+                &Some(vec!["all".to_string()]),
+                &None,
+                &None,
+                None,
+                None,
+            )
+            .unwrap();
+        let mut columns = Blocks::default();
+        process_block(block, &mut columns, &schema).unwrap();
+        columns
+    }
+
+    #[test]
+    fn a_glamsterdam_block_carries_its_access_list_hash_and_slot() {
+        let columns = collect(block(&[
+            ("baseFeePerGas", "0x1".into()),
+            ("blobGasUsed", "0xe0000".into()),
+            ("excessBlobGas", "0x7a5c0c".into()),
+            (
+                "blockAccessListHash",
+                "0x2bfb9f5ed7a728e1d88418caec9ea1d1e7a3fb2575d0a5d1bc1c20fb7bd723a8".into(),
+            ),
+            ("slotNumber", "0xb32693".into()),
+        ]));
+
+        assert_eq!(columns.block_number, vec![Some(12_286_977)]);
+        assert_eq!(columns.base_fee_per_gas, vec![Some(1)]);
+        assert_eq!(columns.blob_gas_used, vec![Some(917_504)]);
+        assert_eq!(columns.excess_blob_gas, vec![Some(8_018_956)]);
+        assert_eq!(columns.slot_number, vec![Some(11_740_819)]);
+        assert_eq!(
+            columns.block_access_list_hash[0].as_deref().map(alloy::hex::encode),
+            Some("2bfb9f5ed7a728e1d88418caec9ea1d1e7a3fb2575d0a5d1bc1c20fb7bd723a8".to_string())
+        );
+    }
+
+    #[test]
+    fn a_block_from_before_a_fork_leaves_its_later_fields_null() {
+        let columns = collect(block(&[]));
+
+        assert_eq!(columns.base_fee_per_gas, vec![None]);
+        assert_eq!(columns.blob_gas_used, vec![None]);
+        assert_eq!(columns.excess_blob_gas, vec![None]);
+        assert_eq!(columns.parent_beacon_block_root, vec![None]);
+        assert_eq!(columns.requests_hash, vec![None]);
+        assert_eq!(columns.block_access_list_hash, vec![None]);
+        assert_eq!(columns.slot_number, vec![None]);
+        assert_eq!(columns.extra_data, vec![vec![0x12, 0x34]]);
+    }
+}

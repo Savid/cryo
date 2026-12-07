@@ -667,7 +667,9 @@ impl Source {
                 Some(block) => block
                     .transactions
                     .as_hashes()
-                    .unwrap()
+                    .ok_or_else(|| {
+                        CollectError::CollectError("block has no transaction hashes".to_string())
+                    })?
                     .iter()
                     .map(|x| Some(x.to_vec()))
                     .collect(),
