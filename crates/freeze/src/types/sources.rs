@@ -445,10 +445,15 @@ impl Source {
                 "eth_getBlockAccessList returned no block access list for block {block_num}"
             ))),
             // a node without the method, one that predates the upgrade, or one that has pruned
-            // the list answers with an error rather than an empty result
-            Err(e) if e.as_error_resp().is_some_and(|error| error.code == -32601) => {
+            // the list answers with an error rather than an empty result. -32001 and 4444 are the
+            // codes execution-apis requires for the last two, see src/eth/block.yaml
+            Err(e)
+                if e.as_error_resp()
+                    .is_some_and(|error| matches!(error.code, -32601 | -32001 | 4444)) =>
+            {
                 Err(CollectError::DataUnavailable(format!(
-                    "eth_getBlockAccessList is not available on this node: {e}"
+                    "eth_getBlockAccessList did not return the block access list of block \
+                     {block_num}: {e}"
                 )))
             }
             Err(e) => Err(CollectError::CollectError(format!(
@@ -1157,4 +1162,75 @@ fn parse_geth_diff_object(map: serde_json::Map<String, serde_json::Value>) -> Re
         .map_err(|_| err("cannot deserialize pre diff"))?;
 
     Ok(DiffMode { pre, post })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A node that answers `eth_chainId` and fails every other method with `code`
+    async fn source_failing_with(code: i64) -> Source {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a stub node");
+        let address = listener.local_addr().expect("read the stub node address");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buffer = [0u8; 8192];
+                let Ok(read) = stream.read(&mut buffer) else { continue };
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();
+                let id = serde_json::from_str::<serde_json::Value>(body)
+                    .ok()
+                    .and_then(|request| request.get("id").cloned())
+                    .unwrap_or_else(|| serde_json::json!(1));
+                let payload = if body.contains("eth_chainId") {
+                    serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": "0x1" })
+                } else {
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": code, "message": "stub" },
+                    })
+                }
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        Source::connect(SourceOptions {
+            rpc_url: format!("http://{address}"),
+            max_retries: 0,
+            ..Default::default()
+        })
+        .await
+        .expect("connect to the stub node")
+    }
+
+    #[tokio::test]
+    async fn a_block_access_list_a_node_cannot_serve_is_unavailable_rather_than_a_failure() {
+        for code in [-32601, -32001, 4444] {
+            let source = source_failing_with(code).await;
+
+            let error = source.get_block_access_list(1).await.expect_err("an error");
+
+            assert!(
+                matches!(error, CollectError::DataUnavailable(_)),
+                "error {code} gave {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn any_other_block_access_list_error_is_a_failure() {
+        let source = source_failing_with(-32000).await;
+
+        let error = source.get_block_access_list(1).await.expect_err("an error");
+
+        assert!(matches!(error, CollectError::CollectError(_)), "got {error:?}");
+    }
 }
