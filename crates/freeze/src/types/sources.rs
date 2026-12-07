@@ -435,9 +435,16 @@ impl Source {
         let _permit = self.permit_request().await;
         match self.provider.get_block_access_list(block_num.into()).await {
             Ok(Some(block_access_list)) => Ok(block_access_list),
-            Ok(None) => Err(CollectError::CollectError(format!(
+            Ok(None) => Err(CollectError::DataUnavailable(format!(
                 "eth_getBlockAccessList returned no block access list for block {block_num}"
             ))),
+            // a node without the method, one that predates the upgrade, or one that has pruned
+            // the list answers with an error rather than an empty result
+            Err(e) if e.as_error_resp().is_some_and(|error| error.code == -32601) => {
+                Err(CollectError::DataUnavailable(format!(
+                    "eth_getBlockAccessList is not available on this node: {e}"
+                )))
+            }
             Err(e) => Err(CollectError::CollectError(format!(
                 "eth_getBlockAccessList failed for block {block_num}: {e}"
             ))),
@@ -475,6 +482,18 @@ impl Source {
         } else {
             None
         };
+
+        // a change the list repeats, or one it orders wrongly, would collapse into another row
+        // wherever these rows are keyed by what identifies them
+        alloy::eips::eip7928::validate_block_access_list(
+            &block_access_list,
+            transactions.as_ref().map_or(usize::MAX, Vec::len),
+        )
+        .map_err(|e| {
+            CollectError::CollectError(format!(
+                "the block access list of block {block} is not well formed: {e}"
+            ))
+        })?;
 
         Ok((Some(block), transactions, block_access_list))
     }

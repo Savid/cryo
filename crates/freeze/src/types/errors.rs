@@ -54,6 +54,10 @@ pub enum CollectError {
     #[error("Collect failed: {0}")]
     CollectError(String),
 
+    /// Data the node cannot serve, such as a block access list it never had or has pruned
+    #[error("Data unavailable: {0}")]
+    DataUnavailable(String),
+
     /// Parse error
     #[error(transparent)]
     ParseError(#[from] ParseError),
