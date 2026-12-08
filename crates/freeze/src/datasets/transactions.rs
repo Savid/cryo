@@ -145,7 +145,7 @@ impl CollectByBlock for Transactions {
                 };
                 receipts.into_iter().map(Some).collect()
             } else {
-                vec![None; block.transactions.len()]
+                vec![None; transactions.len()]
             };
 
         if receipts.len() != transactions.len() {
