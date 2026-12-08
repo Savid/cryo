@@ -170,10 +170,11 @@ impl Source {
             options.initial_backoff,
             options.compute_units_per_second,
         );
-        let client =
-            ClientBuilder::default().layer(retry).connect(&rpc_url).await.map_err(|e| {
-                CollectError::RPCError(format!("could not connect to {rpc_url}: {e}"))
-            })?;
+        let client = ClientBuilder::default()
+            .layer(retry)
+            .connect(&rpc_url)
+            .await
+            .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?;
         let provider = RootProvider::<AnyNetwork>::new(client);
         let chain_id = provider
             .get_chain_id()

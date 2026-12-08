@@ -54,7 +54,8 @@ where
 /// The tasks fetching one partition.
 ///
 /// Dropping them aborts the requests they are still making, so a collection that is cancelled or
-/// timed out leaves no work running behind it.
+/// timed out leaves no work running behind it; [`PartitionTasks::join`] waits for them instead.
+#[must_use = "dropping the tasks aborts them, so the partition's receiver gets nothing more"]
 pub struct PartitionTasks(Vec<task::JoinHandle<Result<(), CollectError>>>);
 
 impl Drop for PartitionTasks {
@@ -65,17 +66,20 @@ impl Drop for PartitionTasks {
     }
 }
 
-pub(crate) async fn join_partition_handles(mut tasks: PartitionTasks) -> Result<(), CollectError> {
-    let handles = std::mem::take(&mut tasks.0);
-    let results: Vec<_> = futures::future::join_all(handles).await;
-    for result in results {
-        match result {
-            Ok(Ok(())) => continue,
-            Ok(Err(e)) => return Err(e),
-            Err(join_err) => return Err(CollectError::TaskFailed(join_err)),
+impl PartitionTasks {
+    /// Waits for every task and returns the first error any of them hit.
+    pub async fn join(mut self) -> Result<(), CollectError> {
+        let handles = std::mem::take(&mut self.0);
+        let results: Vec<_> = futures::future::join_all(handles).await;
+        for result in results {
+            match result {
+                Ok(Ok(())) => continue,
+                Ok(Err(e)) => return Err(e),
+                Err(join_err) => return Err(CollectError::TaskFailed(join_err)),
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -101,7 +105,7 @@ mod tests {
         let handle = task::spawn(async { Ok(()) });
         let joined = handle.abort_handle();
 
-        join_partition_handles(PartitionTasks(vec![handle])).await.unwrap();
+        PartitionTasks(vec![handle]).join().await.unwrap();
 
         assert!(joined.is_finished());
     }
