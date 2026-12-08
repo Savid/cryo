@@ -440,14 +440,17 @@ impl Source {
 
     /// Returns the EIP-7928 block access list of a block using `eth_getBlockAccessList`
     ///
-    /// Nodes that are not forked to the upgrade activating EIP-7928, and nodes that have pruned
-    /// the block access list of the block, do not return a list.
+    /// A node that is not forked to the upgrade activating EIP-7928, and one that has pruned the
+    /// block access list of the block, report that with the code execution-apis gives them, and
+    /// those are the only two answers that mean the block has no list to collect.
     pub async fn get_block_access_list(&self, block_num: u64) -> Result<BlockAccessList> {
         let _permit = self.permit_request().await;
         match self.provider.get_block_access_list(block_num.into()).await {
             Ok(Some(block_access_list)) => Ok(block_access_list),
-            Ok(None) => Err(CollectError::DataUnavailable(format!(
-                "eth_getBlockAccessList returned no block access list for block {block_num}"
+            // execution-apis gives a null result to a block the node does not know and to the
+            // pending block, not to a block that has no list, so it says nothing about the block
+            Ok(None) => Err(CollectError::CollectError(format!(
+                "eth_getBlockAccessList does not know block {block_num}"
             ))),
             // a block that predates the upgrade and one whose list has been pruned are answered
             // with the codes execution-apis requires, see src/eth/block.yaml. A node that does
@@ -1197,9 +1200,19 @@ mod tests {
 
     /// A node that answers `eth_chainId` and fails every other method with `code`
     async fn source_failing_with(code: i64) -> Source {
+        source_answering(serde_json::json!({ "code": code, "message": "stub" }), false).await
+    }
+
+    /// A node that answers `eth_chainId` and every other method with a null result
+    async fn source_answering_null() -> Source {
+        source_answering(serde_json::Value::Null, true).await
+    }
+
+    async fn source_answering(answer: serde_json::Value, is_result: bool) -> Source {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a stub node");
         let address = listener.local_addr().expect("read the stub node address");
         std::thread::spawn(move || {
+            let answer = answer;
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
                 let mut buffer = [0u8; 8192];
@@ -1212,12 +1225,10 @@ mod tests {
                     .unwrap_or_else(|| serde_json::json!(1));
                 let payload = if body.contains("eth_chainId") {
                     serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": "0x1" })
+                } else if is_result {
+                    serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": answer })
                 } else {
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": { "code": code, "message": "stub" },
-                    })
+                    serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": answer })
                 }
                 .to_string();
                 let response = format!(
@@ -1249,6 +1260,15 @@ mod tests {
                 "error {code} gave {error:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_block_the_node_does_not_know_is_a_failure_rather_than_unavailable() {
+        let source = source_answering_null().await;
+
+        let error = source.get_block_access_list(1).await.expect_err("an error");
+
+        assert!(matches!(error, CollectError::CollectError(_)), "got {error:?}");
     }
 
     #[tokio::test]
