@@ -1,6 +1,6 @@
 use crate::*;
 use alloy::{
-    primitives::{keccak256, TxKind},
+    primitives::{TxKind, keccak256},
     rpc::types::{TransactionInput, TransactionRequest},
 };
 use polars::prelude::*;

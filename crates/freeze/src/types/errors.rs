@@ -54,6 +54,10 @@ pub enum CollectError {
     #[error("Collect failed: {0}")]
     CollectError(String),
 
+    /// Data the node cannot serve, such as a block access list it never had or has pruned
+    #[error("Data unavailable: {0}")]
+    DataUnavailable(String),
+
     /// Parse error
     #[error(transparent)]
     ParseError(#[from] ParseError),
@@ -79,7 +83,9 @@ pub enum CollectError {
     BadSchemaError,
 
     /// Error related to too many requests
-    #[error("try using a rate limit with --requests-per-second or limiting max concurrency with --max-concurrent-requests")]
+    #[error(
+        "try using a rate limit with --requests-per-second or limiting max concurrency with --max-concurrent-requests"
+    )]
     TooManyRequestsError,
 
     /// Generic RPC Error

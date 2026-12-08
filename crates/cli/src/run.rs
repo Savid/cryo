@@ -2,7 +2,7 @@ use crate::{args, parse, remember};
 use clap_cryo::Parser;
 use color_print::cstr;
 use colored::Colorize;
-use cryo_freeze::{err, CollectError, ExecutionEnv, FreezeSummary};
+use cryo_freeze::{CollectError, ExecutionEnv, FreezeSummary, err};
 use std::{sync::Arc, time::SystemTime};
 
 /// Entry point to run the CLI application.

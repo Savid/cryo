@@ -126,6 +126,9 @@ macro_rules! define_datatypes {
                     }
                 },
                 MetaDatatype::Multi(datatype) => match datatype {
+                    MultiDatatype::BlockAccessLists => {
+                        BlockAccessLists::collect_by_block(partition, source, query, None)
+                    }
                     MultiDatatype::BlocksAndTransactions => {
                         BlocksAndTransactions::collect_by_block(partition, source, query, None)
                     }
@@ -169,6 +172,9 @@ macro_rules! define_datatypes {
                 MetaDatatype::Multi(datatype) => {
                     let inner_request_size = None;
                     match datatype {
+                        MultiDatatype::BlockAccessLists => {
+                            BlockAccessLists::collect_by_transaction(partition, source, query, None)
+                        }
                         MultiDatatype::BlocksAndTransactions => {
                             BlocksAndTransactions::collect_by_transaction(partition, source, query, inner_request_size)
                         }

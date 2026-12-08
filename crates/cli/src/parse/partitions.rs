@@ -118,7 +118,7 @@ pub(crate) async fn parse_partitions(
         _ => {
             return Err(ParseError::ParseError(
                 "invalid --chunk-order, use normal, reverse, or random".to_string(),
-            ))
+            ));
         }
     };
 
@@ -155,19 +155,19 @@ fn parse_call_datas(
         }
         (None, None, Some(_)) => {
             let message = "must specify function if specifying inputs";
-            return Err(ParseError::ParseError(message.to_string()))
+            return Err(ParseError::ParseError(message.to_string()));
         }
         (Some(_), Some(_), None) => {
             let message = "cannot specify both call_data and function";
-            return Err(ParseError::ParseError(message.to_string()))
+            return Err(ParseError::ParseError(message.to_string()));
         }
         (Some(_), None, Some(_)) => {
             let message = "cannot specify both call_data and inputs";
-            return Err(ParseError::ParseError(message.to_string()))
+            return Err(ParseError::ParseError(message.to_string()));
         }
         (Some(_), Some(_), Some(_)) => {
             let message = "cannot specify both call_data and function";
-            return Err(ParseError::ParseError(message.to_string()))
+            return Err(ParseError::ParseError(message.to_string()));
         }
     };
     Ok(Some(vec![CallDataChunk::Values(call_datas)]))

@@ -2,7 +2,7 @@
 
 [![Rust](https://github.com/paradigmxyz/cryo/actions/workflows/build_and_test.yml/badge.svg)](https://github.com/paradigmxyz/cryo/actions/workflows/build_and_test.yml) [![Telegram Chat](https://img.shields.io/badge/Telegram-join_chat-blue.svg)](https://t.me/paradigm_data)
 
-`cryo` is the easiest way to extract blockchain data to parquet, csv, json, or a python dataframe.
+`cryo` is the easiest way to extract blockchain data to parquet, csv, json, or a polars dataframe.
 
 `cryo` is also extremely flexible, with [many different options](#cryo-help) to control how data is extracted + filtered + formatted
 
@@ -64,29 +64,6 @@ This method requires having rust installed. See [rustup](https://rustup.rs/) for
 
 Make sure that `~/.cargo/bin` is on your `PATH`. One way to do this is by adding the line `export PATH="$HOME/.cargo/bin:$PATH"` to your `~/.bashrc` or `~/.profile`.
 
-### Python Installation
-
-`cryo` can also be installed as a python package:
-
-#### Installing `cryo` python from pypi
-
-(make sure rust is installed first, see [rustup](https://www.rust-lang.org/tools/install))
-
-```bash
-pip install maturin
-pip install cryo
-```
-
-#### Installing `cryo` python from source
-
-```bash
-pip install maturin
-git clone https://github.com/paradigmxyz/cryo
-cd cryo/crates/python
-maturin build --release
-pip install --force-reinstall <OUTPUT_OF_MATURIN_BUILD>.whl
-```
-
 ## Data Schemas
 
 Many `cryo` cli options will affect output schemas by adding/removing columns or changing column datatypes.
@@ -135,7 +112,6 @@ A future version of `cryo` will be able to bypass JSON-RPC and query node data d
 - Code is arranged into the following crates:
     - `cryo_cli`: convert textual data into cryo function calls
     - `cryo_freeze`: core cryo code
-    - `cryo_python`: cryo python adapter
     - `cryo_to_df`: procedural macro for generating dataset definitions
 - Do not use panics (including `panic!`, `todo!`, `unwrap()`, and `expect()`) except in the following circumstances: tests, build scripts, lazy static blocks, and procedural macros
 
@@ -284,6 +260,12 @@ Transaction specification syntax
 cryo datasets
 ─────────────
 - address_appearances
+- bal_accounts
+- bal_balance_changes
+- bal_code_changes
+- bal_nonce_changes
+- bal_storage_changes
+- bal_storage_reads
 - balance_diffs
 - balance_reads
 - balances
@@ -301,6 +283,7 @@ cryo datasets
 - erc721_transfers
 - eth_calls
 - four_byte_counts (alias = 4byte_counts)
+- gas_dimensions
 - geth_calls
 - geth_code_diffs
 - geth_balance_diffs
@@ -313,6 +296,7 @@ cryo datasets
 - nonce_diffs
 - nonce_reads
 - nonces
+- receipts
 - slots (alias = storages)
 - storage_diffs (alias = slot_diffs)
 - storage_reads (alias = slot_reads)
@@ -320,9 +304,11 @@ cryo datasets
 - trace_calls
 - transactions (alias = txs)
 - vm_traces (alias = opcode_traces)
+- withdrawals
 
 dataset group names
 ───────────────────
+- block_access_lists: bal_accounts, bal_balance_changes, bal_code_changes, bal_nonce_changes, bal_storage_changes, bal_storage_reads
 - blocks_and_transactions: blocks, transactions
 - call_trace_derivatives: contracts, native_transfers, traces
 - geth_state_diffs: geth_balance_diffs, geth_code_diffs, geth_nonce_diffs, geth_storage_diffs

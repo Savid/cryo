@@ -272,7 +272,7 @@ pub(crate) fn filter_failed_traces(
             if trace.trace.trace_address.len() >= e_address.len() &&
                 trace.trace.trace_address[0..e_address.len()] == e_address[..]
             {
-                continue
+                continue;
             } else {
                 error_address = None;
             }

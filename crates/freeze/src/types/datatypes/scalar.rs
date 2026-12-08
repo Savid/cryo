@@ -1,9 +1,15 @@
-use crate::{datasets::*, define_datatypes, types::columns::ColumnData, ColumnType, *};
+use crate::{ColumnType, datasets::*, define_datatypes, types::columns::ColumnData, *};
 use polars::prelude::*;
 use std::collections::HashMap;
 
 define_datatypes!(
     AddressAppearances,
+    BalAccounts,
+    BalBalanceChanges,
+    BalCodeChanges,
+    BalNonceChanges,
+    BalStorageChanges,
+    BalStorageReads,
     BalanceDiffs,
     BalanceReads,
     Balances,
@@ -21,6 +27,7 @@ define_datatypes!(
     Erc721Transfers,
     EthCalls,
     FourByteCounts,
+    GasDimensions,
     GethCalls,
     GethCodeDiffs,
     GethBalanceDiffs,
@@ -33,6 +40,7 @@ define_datatypes!(
     NonceDiffs,
     NonceReads,
     Nonces,
+    Receipts,
     Slots,
     StorageDiffs,
     StorageReads,
@@ -40,6 +48,7 @@ define_datatypes!(
     TraceCalls,
     Transactions,
     VmTraces,
+    Withdrawals,
 );
 
 impl Datatype {
@@ -48,12 +57,12 @@ impl Datatype {
         for datatype in Datatype::all() {
             let key = datatype.name();
             if map.contains_key(&key) {
-                return Err(ParseError::ParseError("conflict in datatype names".to_string()))
+                return Err(ParseError::ParseError("conflict in datatype names".to_string()));
             }
             map.insert(key, datatype);
             for key in datatype.aliases().into_iter() {
                 if map.contains_key(key) {
-                    return Err(ParseError::ParseError("conflict in datatype names".to_string()))
+                    return Err(ParseError::ParseError("conflict in datatype names".to_string()));
                 }
                 map.insert(key.to_owned(), datatype);
             }

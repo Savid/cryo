@@ -1,7 +1,7 @@
 /// types and functions related to schemas
 use std::collections::HashMap;
 
-use crate::{err, CollectError, ColumnEncoding, Datatype, LogDecoder};
+use crate::{CollectError, ColumnEncoding, Datatype, LogDecoder, err};
 use indexmap::{IndexMap, IndexSet};
 use thiserror::Error;
 
@@ -215,14 +215,14 @@ fn compute_used_columns(
 ) -> IndexSet<String> {
     if let Some(columns) = columns {
         if (columns.len() == 1) & columns.contains(&"all".to_string()) {
-            return all_columns
+            return all_columns;
         }
-        return columns.iter().map(|x| x.to_string()).collect()
+        return columns.iter().map(|x| x.to_string()).collect();
     }
     let mut result_set = IndexSet::from_iter(default_columns.iter().map(|s| s.to_string()));
     if let Some(include) = include_columns {
         if (include.len() == 1) & include.contains(&"all".to_string()) {
-            return all_columns
+            return all_columns;
         }
         // Permissively skip `include` columns that are not in this dataset (they might apply to
         // other dataset)
@@ -257,9 +257,12 @@ mod tests {
         let table = Datatype::Blocks
             .table_schema(&get_u256_types(), &ColumnEncoding::Hex, &None, &None, &cols, None, None)
             .unwrap();
-        assert_eq!(21, table.columns().len());
+        assert_eq!(28, table.columns().len());
         assert!(table.columns().contains(&"block_hash"));
         assert!(table.columns().contains(&"transactions_root"));
+        assert!(table.columns().contains(&"blob_gas_used"));
+        assert!(table.columns().contains(&"block_access_list_hash"));
+        assert!(table.columns().contains(&"slot_number"));
     }
 
     #[test]
@@ -308,9 +311,12 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(21, table.columns().len());
+        assert_eq!(28, table.columns().len());
         assert!(table.columns().contains(&"block_hash"));
         assert!(table.columns().contains(&"transactions_root"));
+        assert!(table.columns().contains(&"blob_gas_used"));
+        assert!(table.columns().contains(&"block_access_list_hash"));
+        assert!(table.columns().contains(&"slot_number"));
     }
 
     #[test]

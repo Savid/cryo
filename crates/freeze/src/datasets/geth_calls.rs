@@ -1,5 +1,8 @@
 use crate::*;
-use alloy::{primitives::U256, rpc::types::trace::geth::CallFrame};
+use alloy::{
+    primitives::U256,
+    rpc::types::trace::geth::{CallConfig, CallFrame},
+};
 use polars::prelude::*;
 
 /// columns for geth traces
@@ -32,9 +35,11 @@ impl CollectByBlock for GethCalls {
 
     async fn extract(request: Params, source: Arc<Source>, query: Arc<Query>) -> R<Self::Response> {
         let schema = query.schemas.get_schema(&Datatype::GethCalls)?;
-        let include_transaction = schema.has_column("block_number");
+        let include_transaction = schema.has_column("transaction_hash");
         let block_number = request.block_number()? as u32;
-        source.geth_debug_trace_block_calls(block_number, include_transaction).await
+        source
+            .geth_debug_trace_block_calls(block_number, include_transaction, CallConfig::default())
+            .await
     }
 
     fn transform(response: Self::Response, columns: &mut Self, query: &Arc<Query>) -> R<()> {
@@ -50,7 +55,11 @@ impl CollectByTransaction for GethCalls {
         let schema = query.schemas.get_schema(&Datatype::GethCalls)?;
         let include_block_number = schema.has_column("block_number");
         source
-            .geth_debug_trace_transaction_calls(request.transaction_hash()?, include_block_number)
+            .geth_debug_trace_transaction_calls(
+                request.transaction_hash()?,
+                include_block_number,
+                CallConfig::default(),
+            )
             .await
     }
 

@@ -27,13 +27,9 @@ pub async fn fetch_partition<F, Fut, T>(
     inner_request_size: Option<u64>,
     query: Arc<Query>,
     sender: mpsc::Sender<Result<T, CollectError>>,
-) -> Result<Vec<tokio::task::JoinHandle<Result<(), CollectError>>>, CollectError>
+) -> Result<PartitionTasks, CollectError>
 where
-    F: Copy
-        + Send
-        + for<'a> Fn(Params, Arc<Source>, Arc<Query>) -> Fut
-        + std::marker::Sync
-        + 'static,
+    F: Copy + Send + Fn(Params, Arc<Source>, Arc<Query>) -> Fut + std::marker::Sync + 'static,
     Fut: Future<Output = Result<T, CollectError>> + Send + 'static,
     T: Send + 'static,
 {
@@ -52,12 +48,25 @@ where
         handles.push(handle);
     }
 
-    Ok(handles)
+    Ok(PartitionTasks(handles))
 }
 
-pub(crate) async fn join_partition_handles(
-    handles: Vec<tokio::task::JoinHandle<Result<(), CollectError>>>,
-) -> Result<(), CollectError> {
+/// The tasks fetching one partition.
+///
+/// Dropping them aborts the requests they are still making, so a collection that is cancelled or
+/// timed out leaves no work running behind it.
+pub struct PartitionTasks(Vec<task::JoinHandle<Result<(), CollectError>>>);
+
+impl Drop for PartitionTasks {
+    fn drop(&mut self) {
+        for handle in &self.0 {
+            handle.abort();
+        }
+    }
+}
+
+pub(crate) async fn join_partition_handles(mut tasks: PartitionTasks) -> Result<(), CollectError> {
+    let handles = std::mem::take(&mut tasks.0);
     let results: Vec<_> = futures::future::join_all(handles).await;
     for result in results {
         match result {
@@ -67,4 +76,33 @@ pub(crate) async fn join_partition_handles(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dropping_a_partition_aborts_the_requests_it_is_still_making() {
+        let handle = task::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            Ok(())
+        });
+        let aborted = handle.abort_handle();
+
+        drop(PartitionTasks(vec![handle]));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(aborted.is_finished());
+    }
+
+    #[tokio::test]
+    async fn joining_a_partition_leaves_its_requests_running() {
+        let handle = task::spawn(async { Ok(()) });
+        let joined = handle.abort_handle();
+
+        join_partition_handles(PartitionTasks(vec![handle])).await.unwrap();
+
+        assert!(joined.is_finished());
+    }
 }

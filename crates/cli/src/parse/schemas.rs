@@ -18,7 +18,7 @@ fn parse_datatypes(raw_inputs: &Vec<String>) -> Result<Vec<Datatype>, ParseError
                 for datatype in multi_datatype.datatypes() {
                     datatypes.push(datatype)
                 }
-                continue 'outer
+                continue 'outer;
             }
         }
         datatypes.push(Datatype::from_str(raw_input)?);
@@ -119,7 +119,7 @@ fn ensure_included_columns(
         for schema in schemas.values() {
             if schema.has_column(column) {
                 in_a_schema = true;
-                break
+                break;
             }
         }
 
@@ -131,7 +131,7 @@ fn ensure_included_columns(
         return Err(ParseError::ParseError(format!(
             "datatypes do not support these columns: {:?}",
             unknown_columns
-        )))
+        )));
     }
     Ok(())
 }
@@ -147,7 +147,7 @@ fn ensure_excluded_columns(
         for datatype in schemas.keys() {
             if datatype.column_types().contains_key(&column.as_str()) {
                 in_a_schema = true;
-                break
+                break;
             }
         }
 
@@ -159,7 +159,7 @@ fn ensure_excluded_columns(
         return Err(ParseError::ParseError(format!(
             "datatypes do not support these columns: {:?}",
             unknown_columns
-        )))
+        )));
     }
     Ok(())
 }

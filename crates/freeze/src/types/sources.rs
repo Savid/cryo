@@ -1,38 +1,43 @@
 use std::sync::Arc;
 
 use alloy::{
-    eips::BlockNumberOrTag,
-    primitives::{Address, BlockNumber, Bytes, TxHash, B256, U256},
-    providers::{
-        ext::{DebugApi, TraceApi},
-        Provider, ProviderBuilder, RootProvider,
+    eips::{BlockNumberOrTag, eip7928::BlockAccessList},
+    network::{
+        AnyNetwork, AnyRpcBlock, AnyRpcTransaction, AnyTransactionReceipt, TransactionResponse,
     },
-    rpc::types::{
-        trace::{
-            common::TraceResult,
-            geth::{
-                AccountState, CallConfig, CallFrame, DefaultFrame, DiffMode,
-                GethDebugBuiltInTracerType, GethDebugTracerType, GethDebugTracingOptions,
-                GethTrace, PreStateConfig, PreStateFrame,
-            },
-            parity::{
-                LocalizedTransactionTrace, TraceResults, TraceResultsWithTransactionHash, TraceType,
+    primitives::{Address, B256, BlockNumber, Bytes, TxHash, U256},
+    providers::{
+        Provider, RootProvider,
+        ext::{DebugApi, TraceApi},
+    },
+    rpc::{
+        client::ClientBuilder,
+        types::{
+            BlockTransactions, BlockTransactionsKind, Filter, Log, TransactionInput,
+            TransactionRequest,
+            trace::{
+                common::TraceResult,
+                geth::{
+                    AccountState, CallConfig, CallFrame, DefaultFrame, DiffMode,
+                    GethDebugBuiltInTracerType, GethDebugTracerType, GethDebugTracingOptions,
+                    GethTrace, PreStateConfig, PreStateFrame,
+                },
+                parity::{
+                    LocalizedTransactionTrace, TraceResults, TraceResultsWithTransactionHash,
+                    TraceType,
+                },
             },
         },
-        Block, BlockTransactions, BlockTransactionsKind, Filter, Log, Transaction,
-        TransactionInput, TransactionReceipt, TransactionRequest,
     },
-    transports::{http::reqwest::Url, BoxTransport, RpcError, TransportErrorKind},
+    serde::WithOtherFields,
+    transports::{RpcError, TransportErrorKind, layers::RetryBackoffLayer},
 };
 use governor::{
     clock::DefaultClock,
     middleware::NoOpMiddleware,
-    state::{direct::NotKeyed, InMemoryState},
+    state::{InMemoryState, direct::NotKeyed},
 };
-use tokio::{
-    sync::{AcquireError, Semaphore, SemaphorePermit},
-    task,
-};
+use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 
 use crate::CollectError;
 
@@ -43,7 +48,7 @@ pub type RateLimiter = governor::RateLimiter<NotKeyed, InMemoryState, DefaultClo
 #[derive(Clone, Debug)]
 pub struct Source {
     /// provider
-    pub provider: RootProvider<BoxTransport>,
+    pub provider: RootProvider<AnyNetwork>,
     /// chain_id of network
     pub chain_id: u64,
     /// number of blocks per log request
@@ -65,88 +70,148 @@ impl Source {
     /// Tries to use `eth_getBlockReceipts` first, and falls back to `eth_getTransactionReceipt`
     pub async fn get_tx_receipts_in_block(
         &self,
-        block: &Block<Transaction>,
-    ) -> Result<Vec<TransactionReceipt>> {
+        block: &AnyRpcBlock,
+    ) -> Result<Vec<AnyTransactionReceipt>> {
         let block_number = block.header.number;
-        if let Ok(Some(receipts)) = self.get_block_receipts(block_number).await {
-            return Ok(receipts);
+        match self.get_block_receipts(block_number).await {
+            Ok(Some(receipts)) => Ok(receipts),
+            // a node without the method is asked for each receipt in turn, which costs one
+            // request per transaction; any other failure is that failure
+            Ok(None) => self.get_tx_receipts(block.transactions.clone()).await,
+            Err(e) if Self::is_unimplemented(&e) => {
+                self.get_tx_receipts(block.transactions.clone()).await
+            }
+            Err(e) => Err(e),
         }
-
-        self.get_tx_receipts(block.transactions.clone()).await
     }
 
     /// Returns all receipts for vector of transactions using `eth_getTransactionReceipt`
+    ///
+    /// The requests are made concurrently by one task, so dropping this future drops them with
+    /// it rather than leaving them in flight.
     pub async fn get_tx_receipts(
         &self,
-        transactions: BlockTransactions<Transaction>,
-    ) -> Result<Vec<TransactionReceipt>> {
-        let mut tasks = Vec::new();
-        for tx in transactions.as_transactions().unwrap() {
-            let tx_hash = *tx.inner.tx_hash();
-            let source = self.clone();
-            let task: task::JoinHandle<std::result::Result<TransactionReceipt, CollectError>> =
-                task::spawn(async move {
-                    match source.get_transaction_receipt(tx_hash).await? {
-                        Some(receipt) => Ok(receipt),
-                        None => {
-                            Err(CollectError::CollectError("could not find tx receipt".to_string()))
-                        }
-                    }
-                });
-            tasks.push(task);
-        }
-        let mut receipts = Vec::new();
-        for task in tasks {
-            match task.await {
-                Ok(receipt) => receipts.push(receipt?),
-                Err(e) => return Err(CollectError::TaskFailed(e)),
+        transactions: BlockTransactions<AnyRpcTransaction>,
+    ) -> Result<Vec<AnyTransactionReceipt>> {
+        let transactions = transactions.as_transactions().ok_or_else(|| {
+            CollectError::CollectError("block has no full transactions".to_string())
+        })?;
+        let receipts = transactions.iter().map(|tx| {
+            let tx_hash = tx.tx_hash();
+            async move {
+                self.get_transaction_receipt(tx_hash).await?.ok_or_else(|| {
+                    CollectError::CollectError("could not find tx receipt".to_string())
+                })
             }
-        }
+        });
 
-        Ok(receipts)
+        futures::future::try_join_all(receipts).await
     }
 }
 
 const DEFAULT_INNER_REQUEST_SIZE: u64 = 100;
 const DEFAULT_MAX_RETRIES: u32 = 5;
-const DEFAULT_INTIAL_BACKOFF: u64 = 5;
+const DEFAULT_INITIAL_BACKOFF: u64 = 500;
+const DEFAULT_COMPUTE_UNITS_PER_SECOND: u64 = 50;
 const DEFAULT_MAX_CONCURRENT_CHUNKS: u64 = 4;
 const DEFAULT_MAX_CONCURRENT_REQUESTS: u64 = 100;
 
+/// How a [`Source`] connects to an RPC endpoint and how hard it may drive it
+#[derive(Clone, Debug)]
+pub struct SourceOptions {
+    /// RPC url, as `http(s)://`, `ws(s)://` or a path ending in `.ipc`
+    pub rpc_url: String,
+    /// Retries of a failed request
+    pub max_retries: u32,
+    /// Initial backoff between retries, in milliseconds
+    pub initial_backoff: u64,
+    /// Compute units per second the retry layer budgets for
+    pub compute_units_per_second: u64,
+    /// Requests per second, unlimited when `None`
+    pub requests_per_second: Option<u32>,
+    /// Requests in flight, unlimited when `None`
+    pub max_concurrent_requests: Option<u64>,
+    /// Chunks collected concurrently, unlimited when `None`
+    pub max_concurrent_chunks: Option<u64>,
+    /// Blocks per log request
+    pub inner_request_size: u64,
+}
+
+impl SourceOptions {
+    /// Options for an RPC url, with the defaults for everything else
+    pub fn new(rpc_url: impl Into<String>) -> Self {
+        Self { rpc_url: rpc_url.into(), ..Default::default() }
+    }
+}
+
+impl Default for SourceOptions {
+    fn default() -> Self {
+        Self {
+            rpc_url: String::new(),
+            max_retries: DEFAULT_MAX_RETRIES,
+            initial_backoff: DEFAULT_INITIAL_BACKOFF,
+            compute_units_per_second: DEFAULT_COMPUTE_UNITS_PER_SECOND,
+            requests_per_second: None,
+            max_concurrent_requests: Some(DEFAULT_MAX_CONCURRENT_REQUESTS),
+            max_concurrent_chunks: Some(DEFAULT_MAX_CONCURRENT_CHUNKS),
+            inner_request_size: DEFAULT_INNER_REQUEST_SIZE,
+        }
+    }
+}
+
 /// builder
 impl Source {
-    /// initialize source
-    pub async fn init(rpc_url: Option<String>) -> Result<Source> {
-        let rpc_url: String = parse_rpc_url(rpc_url);
-        let parsed_rpc_url: Url = rpc_url.parse().expect("rpc url is not valid");
-        let provider = ProviderBuilder::new().on_http(parsed_rpc_url.clone());
+    /// Connect a source to an RPC endpoint, with its rate limit and concurrency applied to every
+    /// request the source makes
+    pub async fn connect(options: SourceOptions) -> Result<Source> {
+        let rpc_url = normalize_rpc_url(&options.rpc_url)?;
+        let retry = RetryBackoffLayer::new(
+            options.max_retries,
+            options.initial_backoff,
+            options.compute_units_per_second,
+        );
+        let client =
+            ClientBuilder::default().layer(retry).connect(&rpc_url).await.map_err(|e| {
+                CollectError::RPCError(format!("could not connect to {rpc_url}: {e}"))
+            })?;
+        let provider = RootProvider::<AnyNetwork>::new(client);
         let chain_id = provider
             .get_chain_id()
             .await
-            .map_err(|_| CollectError::RPCError("could not get chain_id".to_string()))?;
+            .map_err(|e| CollectError::RPCError(format!("could not get chain_id: {e}")))?;
 
-        let rate_limiter = None;
-        let semaphore = None;
+        let rate_limiter = options.requests_per_second.and_then(|limit| {
+            let quota = governor::Quota::per_second(std::num::NonZeroU32::new(limit)?)
+                .allow_burst(std::num::NonZeroU32::new(1)?);
+            Some(RateLimiter::direct(quota))
+        });
+        let semaphore = options.max_concurrent_requests.filter(|max| *max > 0).map(|max| {
+            Semaphore::new(usize::try_from(max).unwrap_or(usize::MAX).min(Semaphore::MAX_PERMITS))
+        });
 
-        let provider = ProviderBuilder::new().on_http(parsed_rpc_url);
-
-        let source = Source {
-            provider: provider.boxed(),
+        Ok(Source {
+            provider,
             chain_id,
-            inner_request_size: DEFAULT_INNER_REQUEST_SIZE,
-            max_concurrent_chunks: Some(DEFAULT_MAX_CONCURRENT_CHUNKS),
+            inner_request_size: options.inner_request_size,
+            max_concurrent_chunks: options.max_concurrent_chunks,
             rpc_url,
+            semaphore: Arc::new(semaphore),
+            rate_limiter: Arc::new(rate_limiter),
             labels: SourceLabels {
-                max_concurrent_requests: Some(DEFAULT_MAX_CONCURRENT_REQUESTS),
-                max_requests_per_second: Some(0),
-                max_retries: Some(DEFAULT_MAX_RETRIES),
-                initial_backoff: Some(DEFAULT_INTIAL_BACKOFF),
+                max_concurrent_requests: options.max_concurrent_requests,
+                max_requests_per_second: options.requests_per_second.map(u64::from),
+                max_retries: Some(options.max_retries),
+                initial_backoff: Some(options.initial_backoff),
             },
-            rate_limiter: rate_limiter.into(),
-            semaphore: semaphore.into(),
-        };
+        })
+    }
 
-        Ok(source)
+    /// initialize source
+    pub async fn init(rpc_url: Option<String>) -> Result<Source> {
+        let rpc_url: String = rpc_url
+            .or_else(|| std::env::var("ETH_RPC_URL").ok())
+            .ok_or_else(|| CollectError::CollectError("must provide an rpc url".to_string()))?;
+        Source::connect(SourceOptions::new(rpc_url)).await
     }
 
     // /// set rate limit
@@ -155,21 +220,15 @@ impl Source {
     // }
 }
 
-fn parse_rpc_url(rpc_url: Option<String>) -> String {
-    let mut url = match rpc_url {
-        Some(url) => url.clone(),
-        _ => match std::env::var("ETH_RPC_URL") {
-            Ok(url) => url,
-            Err(_e) => {
-                println!("must provide --rpc or set ETH_RPC_URL");
-                std::process::exit(0);
-            }
-        },
-    };
-    if !url.starts_with("http") {
-        url = "http://".to_string() + url.as_str();
-    };
-    url
+fn normalize_rpc_url(rpc_url: &str) -> Result<String> {
+    if rpc_url.is_empty() {
+        return Err(CollectError::CollectError("must provide an rpc url".to_string()));
+    }
+    if rpc_url.starts_with("http") || rpc_url.starts_with("ws") || rpc_url.ends_with(".ipc") {
+        Ok(rpc_url.to_string())
+    } else {
+        Ok(format!("http://{rpc_url}"))
+    }
 }
 
 // builder
@@ -210,17 +269,6 @@ pub struct SourceLabels {
     pub initial_backoff: Option<u64>,
 }
 
-/// Wrapper over `Provider<P>` that adds concurrency and rate limiting controls
-#[derive(Debug)]
-pub struct Fetcher<P> {
-    /// provider data source
-    pub provider: RootProvider<P>,
-    /// semaphore for controlling concurrency
-    pub semaphore: Option<Semaphore>,
-    /// rate limiter for controlling request rate
-    pub rate_limiter: Option<RateLimiter>,
-}
-
 type Result<T> = ::core::result::Result<T, CollectError>;
 
 // impl<P: JsonRpcClient> Fetcher<P> {
@@ -239,7 +287,10 @@ impl Source {
     ) -> Result<Vec<TraceResultsWithTransactionHash>> {
         let _permit = self.permit_request().await;
         Self::map_err(
-            self.provider.trace_replay_block_transactions(block.into(), &trace_types).await,
+            self.provider
+                .trace_replay_block_transactions(block.into())
+                .trace_types(trace_types)
+                .await,
         )
     }
 
@@ -263,12 +314,15 @@ impl Source {
                 .get_block(block as u64, BlockTransactionsKind::Hashes)
                 .await?
                 .ok_or(CollectError::CollectError("could not find block".to_string()))?
+                .into_inner()
                 .transactions;
             match transactions {
                 BlockTransactions::Hashes(hashes) => {
                     hashes.into_iter().map(|tx| Some(tx.to_vec())).collect()
                 }
-                _ => return Err(CollectError::CollectError("wrong transaction format".to_string())),
+                _ => {
+                    return Err(CollectError::CollectError("wrong transaction format".to_string()));
+                }
             }
         } else {
             vec![None; result.len()]
@@ -298,7 +352,9 @@ impl Source {
         trace_types: Vec<TraceType>,
     ) -> Result<TraceResults> {
         let _permit = self.permit_request().await;
-        Self::map_err(self.provider.trace_replay_transaction(tx_hash, &trace_types).await)
+        Self::map_err(
+            self.provider.trace_replay_transaction(tx_hash).trace_types(trace_types).await,
+        )
     }
 
     /// Get state diff traces of transaction
@@ -327,7 +383,10 @@ impl Source {
     }
 
     /// Gets the transaction with transaction_hash
-    pub async fn get_transaction_by_hash(&self, tx_hash: TxHash) -> Result<Option<Transaction>> {
+    pub async fn get_transaction_by_hash(
+        &self,
+        tx_hash: TxHash,
+    ) -> Result<Option<AnyRpcTransaction>> {
         let _permit = self.permit_request().await;
         Self::map_err(self.provider.get_transaction_by_hash(tx_hash).await)
     }
@@ -336,7 +395,7 @@ impl Source {
     pub async fn get_transaction_receipt(
         &self,
         tx_hash: TxHash,
-    ) -> Result<Option<TransactionReceipt>> {
+    ) -> Result<Option<AnyTransactionReceipt>> {
         let _permit = self.permit_request().await;
         Self::map_err(self.provider.get_transaction_receipt(tx_hash).await)
     }
@@ -346,9 +405,9 @@ impl Source {
         &self,
         block_num: u64,
         kind: BlockTransactionsKind,
-    ) -> Result<Option<Block>> {
+    ) -> Result<Option<AnyRpcBlock>> {
         let _permit = self.permit_request().await;
-        Self::map_err(self.provider.get_block(block_num.into(), kind).await)
+        Self::map_err(self.provider.get_block(block_num.into()).kind(kind).await)
     }
 
     /// Gets the block with `block_hash` (transaction hashes only)
@@ -356,9 +415,9 @@ impl Source {
         &self,
         block_hash: B256,
         kind: BlockTransactionsKind,
-    ) -> Result<Option<Block>> {
+    ) -> Result<Option<AnyRpcBlock>> {
         let _permit = self.permit_request().await;
-        Self::map_err(self.provider.get_block(block_hash.into(), kind).await)
+        Self::map_err(self.provider.get_block(block_hash.into()).kind(kind).await)
     }
 
     /// Returns all receipts for a block.
@@ -368,9 +427,91 @@ impl Source {
     pub async fn get_block_receipts(
         &self,
         block_num: u64,
-    ) -> Result<Option<Vec<TransactionReceipt>>> {
+    ) -> Result<Option<Vec<AnyTransactionReceipt>>> {
         let _permit = self.permit_request().await;
         Self::map_err(self.provider.get_block_receipts(block_num.into()).await)
+    }
+
+    /// Returns whether an error says the node does not implement the method that produced it
+    pub fn is_unimplemented(error: &CollectError) -> bool {
+        let CollectError::ProviderError(error) = error else { return false };
+        error.as_error_resp().is_some_and(|error| error.code == -32601)
+    }
+
+    /// Returns the EIP-7928 block access list of a block using `eth_getBlockAccessList`
+    ///
+    /// Nodes that are not forked to the upgrade activating EIP-7928, and nodes that have pruned
+    /// the block access list of the block, do not return a list.
+    pub async fn get_block_access_list(&self, block_num: u64) -> Result<BlockAccessList> {
+        let _permit = self.permit_request().await;
+        match self.provider.get_block_access_list(block_num.into()).await {
+            Ok(Some(block_access_list)) => Ok(block_access_list),
+            Ok(None) => Err(CollectError::DataUnavailable(format!(
+                "eth_getBlockAccessList returned no block access list for block {block_num}"
+            ))),
+            // a block that predates the upgrade and one whose list has been pruned are answered
+            // with the codes execution-apis requires, see src/eth/block.yaml. A node that does
+            // not implement the method at all is a different problem: it says nothing about the
+            // block, so it stays a failure rather than reading as a block without a list
+            Err(e)
+                if e.as_error_resp().is_some_and(|error| matches!(error.code, -32001 | 4444)) =>
+            {
+                Err(CollectError::DataUnavailable(format!(
+                    "eth_getBlockAccessList did not return the block access list of block \
+                     {block_num}: {e}"
+                )))
+            }
+            Err(e) => Err(CollectError::CollectError(format!(
+                "eth_getBlockAccessList failed for block {block_num}: {e}"
+            ))),
+        }
+    }
+
+    /// Returns the EIP-7928 block access list of a block, along with the hashes of the block's
+    /// transactions when `include_transactions` is set
+    ///
+    /// A block access list indexes its changes by block access index, which names a transaction
+    /// by position, so the block's transactions are what give a change its index and hash, see
+    /// [`alloy::eips::eip7928::BlockAccessIndex::phase`].
+    pub async fn get_block_access_list_of_block(
+        &self,
+        block: u32,
+        include_transactions: bool,
+    ) -> Result<(Option<u32>, Option<Vec<B256>>, BlockAccessList)> {
+        let block_access_list = self.get_block_access_list(block as u64).await?;
+
+        let transactions = if include_transactions {
+            let transactions = self
+                .get_block(block as u64, BlockTransactionsKind::Hashes)
+                .await?
+                .ok_or(CollectError::CollectError("could not find block".to_string()))?
+                .into_inner()
+                .transactions;
+            Some(
+                transactions
+                    .as_hashes()
+                    .ok_or_else(|| {
+                        CollectError::CollectError("block has no transaction hashes".to_string())
+                    })?
+                    .to_vec(),
+            )
+        } else {
+            None
+        };
+
+        // a change the list repeats, or one it orders wrongly, would collapse into another row
+        // wherever these rows are keyed by what identifies them
+        alloy::eips::eip7928::validate_block_access_list(
+            &block_access_list,
+            transactions.as_ref().map_or(usize::MAX, Vec::len),
+        )
+        .map_err(|e| {
+            CollectError::CollectError(format!(
+                "the block access list of block {block} is not well formed: {e}"
+            ))
+        })?;
+
+        Ok((Some(block), transactions, block_access_list))
     }
 
     /// Returns traces created at given block
@@ -398,7 +539,8 @@ impl Source {
         block_number: BlockNumber,
     ) -> Result<Bytes> {
         let _permit = self.permit_request().await;
-        Self::map_err(self.provider.call(&transaction).block(block_number.into()).await)
+        let transaction = WithOtherFields::new(transaction);
+        Self::map_err(self.provider.call(transaction).block(block_number.into()).await)
     }
 
     /// Returns traces for given call data
@@ -409,12 +551,17 @@ impl Source {
         block_number: Option<BlockNumber>,
     ) -> Result<TraceResults> {
         let _permit = self.permit_request().await;
+        let transaction = WithOtherFields::new(transaction);
         if let Some(bn) = block_number {
             return Self::map_err(
-                self.provider.trace_call(&transaction, &trace_type).block_id(bn.into()).await,
+                self.provider
+                    .trace_call(&transaction)
+                    .trace_types(trace_type)
+                    .block_id(bn.into())
+                    .await,
             );
         }
-        Self::map_err(self.provider.trace_call(&transaction, &trace_type).await)
+        Self::map_err(self.provider.trace_call(&transaction).trace_types(trace_type).await)
     }
 
     /// Get nonce of address
@@ -489,13 +636,13 @@ impl Source {
         call_data: Vec<u8>,
         block_number: BlockNumber,
     ) -> Result<Bytes> {
-        let transaction = TransactionRequest {
+        let transaction = WithOtherFields::new(TransactionRequest {
             to: Some(address.into()),
             input: TransactionInput::new(call_data.into()),
             ..Default::default()
-        };
+        });
         let _permit = self.permit_request().await;
-        Self::map_err(self.provider.call(&transaction).block(block_number.into()).await)
+        Self::map_err(self.provider.call(transaction).block(block_number.into()).await)
     }
 
     /// Return output data of a contract call
@@ -506,21 +653,22 @@ impl Source {
         trace_type: Vec<TraceType>,
         block_number: Option<BlockNumber>,
     ) -> Result<TraceResults> {
-        let transaction = TransactionRequest {
+        let transaction = WithOtherFields::new(TransactionRequest {
             to: Some(address.into()),
             input: TransactionInput::new(call_data.into()),
             ..Default::default()
-        };
+        });
         let _permit = self.permit_request().await;
-        if block_number.is_some() {
+        if let Some(block_number) = block_number {
             Self::map_err(
                 self.provider
-                    .trace_call(&transaction, &trace_type)
-                    .block_id(block_number.unwrap().into())
+                    .trace_call(&transaction)
+                    .trace_types(trace_type)
+                    .block_id(block_number.into())
                     .await,
             )
         } else {
-            Self::map_err(self.provider.trace_call(&transaction, &trace_type).await)
+            Self::map_err(self.provider.trace_call(&transaction).trace_types(trace_type).await)
         }
     }
 
@@ -548,14 +696,16 @@ impl Source {
                 Some(block) => block
                     .transactions
                     .as_hashes()
-                    .unwrap()
+                    .ok_or_else(|| {
+                        CollectError::CollectError("block has no transaction hashes".to_string())
+                    })?
                     .iter()
                     .map(|x| Some(x.to_vec()))
                     .collect(),
                 None => {
                     return Err(CollectError::CollectError(
                         "could not get block for txs".to_string(),
-                    ))
+                    ));
                 }
             }
         } else {
@@ -586,14 +736,14 @@ impl Source {
                         return Err(CollectError::CollectError(format!(
                             "invalid trace result in tx {:?}",
                             tx_hash
-                        )))
+                        )));
                     }
                 },
                 TraceResult::Error { error, tx_hash } => {
                     return Err(CollectError::CollectError(format!(
                         "invalid trace result in tx {:?}: {}",
                         tx_hash, error
-                    )))
+                    )));
                 }
             }
         }
@@ -619,7 +769,7 @@ impl Source {
                         return Err(CollectError::CollectError(format!(
                             "invalid trace result in tx {:?}",
                             tx_hash
-                        )))
+                        )));
                     }
                 },
                 TraceResult::Error { error, tx_hash } => {
@@ -659,7 +809,7 @@ impl Source {
                         return Err(CollectError::CollectError(format!(
                             "invalid trace result in tx {:?}",
                             tx_hash
-                        )))
+                        )));
                     }
                 },
                 TraceResult::Error { error, tx_hash } => {
@@ -697,7 +847,7 @@ impl Source {
                         return Err(CollectError::CollectError(format!(
                             "invalid trace result in tx {:?}",
                             tx_hash
-                        )))
+                        )));
                     }
                 },
                 TraceResult::Error { error, tx_hash } => {
@@ -716,31 +866,31 @@ impl Source {
         &self,
         block_number: u32,
         include_transaction_hashes: bool,
+        config: CallConfig,
     ) -> Result<(Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>)> {
         let tracer = GethDebugTracerType::BuiltInTracer(GethDebugBuiltInTracerType::CallTracer);
         // let config = GethDebugTracerConfig::BuiltInTracer(
         //     GethDebugBuiltInTracerConfig::CallTracer(CallConfig { ..Default::default() }),
         // );
-        let options = GethDebugTracingOptions::default()
-            .with_tracer(tracer)
-            .with_call_config(CallConfig::default());
+        let options =
+            GethDebugTracingOptions::default().with_tracer(tracer).with_call_config(config);
         let (block, txs, traces) =
             self.geth_debug_trace_block(block_number, options, include_transaction_hashes).await?;
 
         let mut calls = Vec::new();
+        let mut traced = Vec::new();
         for trace in traces.into_iter() {
-            // match trace {
-            //     GethTrace::Known(GethTraceFrame::CallTracer(call_frame)) =>
-            // calls.push(call_frame),     _ => return
-            // Err(CollectError::CollectError("invalid trace result".to_string())), }
             match trace {
                 TraceResult::Success { result, tx_hash } => match result {
-                    GethTrace::CallTracer(frame) => calls.push(frame),
+                    GethTrace::CallTracer(frame) => {
+                        calls.push(frame);
+                        traced.push(tx_hash.map(|hash| hash.to_vec()));
+                    }
                     _ => {
                         return Err(CollectError::CollectError(format!(
                             "invalid trace result in tx {:?}",
                             tx_hash
-                        )))
+                        )));
                     }
                 },
                 TraceResult::Error { error, tx_hash } => {
@@ -751,6 +901,19 @@ impl Source {
                 }
             }
         }
+
+        if txs.len() != calls.len() {
+            return Err(CollectError::CollectError(format!(
+                "the node traced {} of the {} transactions of block {block_number}",
+                calls.len(),
+                txs.len()
+            )));
+        }
+
+        // a trace names the transaction it is of, so the traces are read by what the node called
+        // them rather than lined up against a separately fetched block by position
+        let txs = if traced.iter().all(Option::is_some) { traced } else { txs };
+
         Ok((block, txs, calls))
     }
 
@@ -769,6 +932,7 @@ impl Source {
                 diff_mode: Some(true),
                 disable_code: None,
                 disable_storage: None,
+                include_empty: None,
             })
             .with_tracer(tracer);
         let (block, txs, traces) =
@@ -826,7 +990,7 @@ impl Source {
                 None => {
                     return Err(CollectError::CollectError(
                         "could not get block for txs".to_string(),
-                    ))
+                    ));
                 }
             }
         } else {
@@ -929,14 +1093,14 @@ impl Source {
         &self,
         transaction_hash: Vec<u8>,
         include_block_number: bool,
+        config: CallConfig,
     ) -> Result<(Option<u32>, Vec<Option<Vec<u8>>>, Vec<CallFrame>)> {
         let tracer = GethDebugTracerType::BuiltInTracer(GethDebugBuiltInTracerType::CallTracer);
         // let config = GethDebugTracerConfig::BuiltInTracer(
         //     GethDebugBuiltInTracerConfig::CallTracer(CallConfig { ..Default::default() }),
         // );
-        let options = GethDebugTracingOptions::default()
-            .with_tracer(tracer)
-            .with_call_config(CallConfig::default());
+        let options =
+            GethDebugTracingOptions::default().with_tracer(tracer).with_call_config(config);
         let (block, txs, traces) = self
             .geth_debug_trace_transaction(transaction_hash, options, include_block_number)
             .await?;
@@ -964,7 +1128,12 @@ impl Source {
         //     GethDebugBuiltInTracerConfig::PreStateTracer(PreStateConfig { diff_mode: Some(true)
         // }), );
         let options = GethDebugTracingOptions::default().with_tracer(tracer).with_prestate_config(
-            PreStateConfig { diff_mode: Some(true), disable_code: None, disable_storage: None },
+            PreStateConfig {
+                diff_mode: Some(true),
+                disable_code: None,
+                disable_storage: None,
+                include_empty: None,
+            },
         );
         let (block, txs, traces) = self
             .geth_debug_trace_transaction(transaction_hash, options, include_transaction_hashes)
@@ -997,7 +1166,15 @@ impl Source {
     }
 
     fn map_err<T>(res: ::core::result::Result<T, RpcError<TransportErrorKind>>) -> Result<T> {
-        res.map_err(CollectError::ProviderError)
+        res.map_err(|error| {
+            // 4444 is the code execution-apis reserves for history a node has pruned, on every
+            // method that reads a past block, see src/eth/block.yaml
+            if error.as_error_resp().is_some_and(|response| response.code == 4444) {
+                CollectError::DataUnavailable(format!("the node has pruned this history: {error}"))
+            } else {
+                CollectError::ProviderError(error)
+            }
+        })
     }
 }
 
@@ -1011,4 +1188,86 @@ fn parse_geth_diff_object(map: serde_json::Map<String, serde_json::Value>) -> Re
         .map_err(|_| err("cannot deserialize pre diff"))?;
 
     Ok(DiffMode { pre, post })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A node that answers `eth_chainId` and fails every other method with `code`
+    async fn source_failing_with(code: i64) -> Source {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a stub node");
+        let address = listener.local_addr().expect("read the stub node address");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buffer = [0u8; 8192];
+                let Ok(read) = stream.read(&mut buffer) else { continue };
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();
+                let id = serde_json::from_str::<serde_json::Value>(body)
+                    .ok()
+                    .and_then(|request| request.get("id").cloned())
+                    .unwrap_or_else(|| serde_json::json!(1));
+                let payload = if body.contains("eth_chainId") {
+                    serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": "0x1" })
+                } else {
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": code, "message": "stub" },
+                    })
+                }
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        Source::connect(SourceOptions {
+            rpc_url: format!("http://{address}"),
+            max_retries: 0,
+            ..Default::default()
+        })
+        .await
+        .expect("connect to the stub node")
+    }
+
+    #[tokio::test]
+    async fn a_block_access_list_a_node_cannot_serve_is_unavailable_rather_than_a_failure() {
+        for code in [-32001, 4444] {
+            let source = source_failing_with(code).await;
+
+            let error = source.get_block_access_list(1).await.expect_err("an error");
+
+            assert!(
+                matches!(error, CollectError::DataUnavailable(_)),
+                "error {code} gave {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn pruned_history_is_unavailable_on_every_method_that_reads_a_block() {
+        let source = source_failing_with(4444).await;
+
+        let error = source.get_block(1, BlockTransactionsKind::Hashes).await.expect_err("an error");
+
+        assert!(matches!(error, CollectError::DataUnavailable(_)), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn any_other_block_access_list_error_is_a_failure() {
+        for code in [-32000, -32601] {
+            let source = source_failing_with(code).await;
+
+            let error = source.get_block_access_list(1).await.expect_err("an error");
+
+            assert!(matches!(error, CollectError::CollectError(_)), "error {code} gave {error:?}");
+        }
+    }
 }

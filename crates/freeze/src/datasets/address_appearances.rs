@@ -1,10 +1,11 @@
 use crate::*;
 use alloy::{
+    network::AnyRpcBlock,
     primitives::{Address, TxHash},
     rpc::types::{
-        eth::{Block, Log},
-        trace::parity::{Action, LocalizedTransactionTrace, TraceOutput},
         BlockTransactionsKind, Filter, FilterBlockOption,
+        eth::Log,
+        trace::parity::{Action, LocalizedTransactionTrace, TraceOutput},
     },
     sol_types::SolEvent,
 };
@@ -42,7 +43,7 @@ impl Dataset for AddressAppearances {
     }
 }
 
-type BlockLogsTraces = (Block, Vec<Log>, Vec<LocalizedTransactionTrace>);
+type BlockLogsTraces = (AnyRpcBlock, Vec<Log>, Vec<LocalizedTransactionTrace>);
 
 #[async_trait::async_trait]
 impl CollectByBlock for AddressAppearances {
@@ -112,9 +113,9 @@ impl CollectByTransaction for AddressAppearances {
 }
 
 fn name(log: &Log) -> Option<&'static str> {
-    let event = log.topic0().unwrap();
-    if event == *ERC20::Transfer::SIGNATURE_HASH {
-        if log.data().data.len() > 0 {
+    let event = log.topic0()?;
+    if *event == *ERC20::Transfer::SIGNATURE_HASH && log.address() != ETH_TRANSFER_LOG_ADDRESS {
+        if !log.data().data.is_empty() {
             Some("erc20_transfer")
         } else if log.topics().len() == 4 {
             Some("erc721_transfer")
@@ -141,33 +142,33 @@ impl AddressAppearances {
 
         if let Some(logs) = logs_by_tx.get(&tx_hash) {
             for log in logs.iter() {
-                if log.topics().len() >= 3 {
-                    if let Some(name) = name(log) {
-                        let mut from: [u8; 20] = [0; 20];
-                        from.copy_from_slice(&log.topics()[1][12..32]);
+                if log.topics().len() >= 3 &&
+                    let Some(name) = name(log)
+                {
+                    let mut from: [u8; 20] = [0; 20];
+                    from.copy_from_slice(&log.topics()[1][12..32]);
 
-                        let name = &(name.to_string() + "_from");
-                        self.process_address(
-                            Address::from_slice(&from),
-                            name,
-                            block_number,
-                            &block_hash,
-                            tx_hash,
-                            schema,
-                        );
+                    let name = &(name.to_string() + "_from");
+                    self.process_address(
+                        Address::from_slice(&from),
+                        name,
+                        block_number,
+                        &block_hash,
+                        tx_hash,
+                        schema,
+                    );
 
-                        let mut to: [u8; 20] = [0; 20];
-                        to.copy_from_slice(&log.topics()[1][12..32]);
-                        let name = &(name.to_string() + "_to");
-                        self.process_address(
-                            Address::from_slice(&to),
-                            name,
-                            block_number,
-                            &block_hash,
-                            tx_hash,
-                            schema,
-                        );
-                    }
+                    let mut to: [u8; 20] = [0; 20];
+                    to.copy_from_slice(&log.topics()[2][12..32]);
+                    let name = &(name.to_string() + "_to");
+                    self.process_address(
+                        Address::from_slice(&to),
+                        name,
+                        block_number,
+                        &block_hash,
+                        tx_hash,
+                        schema,
+                    );
                 }
             }
         }

@@ -1,5 +1,17 @@
 /// address appearances
 pub mod address_appearances;
+/// bal accounts
+pub mod bal_accounts;
+/// bal balance changes
+pub mod bal_balance_changes;
+/// bal code changes
+pub mod bal_code_changes;
+/// bal nonce changes
+pub mod bal_nonce_changes;
+/// bal storage changes
+pub mod bal_storage_changes;
+/// bal storage reads
+pub mod bal_storage_reads;
 /// balance diffs
 pub mod balance_diffs;
 /// balance reads
@@ -34,6 +46,8 @@ pub mod erc721_transfers;
 pub mod eth_calls;
 /// four byte counts
 pub mod four_byte_counts;
+/// gas dimensions
+pub mod gas_dimensions;
 /// geth balance diffs
 pub mod geth_balance_diffs;
 /// geth calls
@@ -58,6 +72,8 @@ pub mod nonce_diffs;
 pub mod nonce_reads;
 /// nonces
 pub mod nonces;
+/// receipts
+pub mod receipts;
 /// slots
 pub mod slots;
 /// storage diffs
@@ -72,8 +88,16 @@ pub mod traces;
 pub mod transactions;
 /// vm traces
 pub mod vm_traces;
+/// withdrawals
+pub mod withdrawals;
 
 pub use address_appearances::*;
+pub use bal_accounts::*;
+pub use bal_balance_changes::*;
+pub use bal_code_changes::*;
+pub use bal_nonce_changes::*;
+pub use bal_storage_changes::*;
+pub use bal_storage_reads::*;
 pub use balance_diffs::*;
 pub use balance_reads::*;
 pub use balances::*;
@@ -91,6 +115,7 @@ pub use erc721_metadata::*;
 pub use erc721_transfers::*;
 pub use eth_calls::*;
 pub use four_byte_counts::*;
+pub use gas_dimensions::*;
 pub use geth_balance_diffs::*;
 pub use geth_calls::*;
 pub use geth_code_diffs::*;
@@ -103,6 +128,7 @@ pub use native_transfers::*;
 pub use nonce_diffs::*;
 pub use nonce_reads::*;
 pub use nonces::*;
+pub use receipts::*;
 pub use slots::*;
 pub use storage_diffs::*;
 pub use storage_reads::*;
@@ -110,3 +136,4 @@ pub use trace_calls::*;
 pub use traces::*;
 pub use transactions::*;
 pub use vm_traces::*;
+pub use withdrawals::*;

@@ -53,18 +53,18 @@ pub use chunks::{
     AddressChunk, BlockChunk, CallDataChunk, Chunk, ChunkData, ChunkStats, SlotChunk, Subchunk,
     TopicChunk, TransactionChunk,
 };
-pub use conversions::{bytes_to_u32, ToVecHex, ToVecU8};
+pub use conversions::{ToVecHex, ToVecU8, bytes_to_u32};
 pub use dataframes::*;
 pub use datatypes::*;
 pub use files::{ColumnEncoding, FileFormat, FileOutput, SubDir};
 pub use queries::{Query, QueryLabels, TimeDimension};
 pub use schemas::{ColumnType, SchemaFunctions, Schemas, Table, U256Type};
-pub use sources::{Fetcher, RateLimiter, Source, SourceLabels};
+pub use sources::{RateLimiter, Source, SourceLabels, SourceOptions};
 // pub(crate) use summaries::FreezeSummaryAgg;
 // pub use summaries::{FreezeChunkSummary, FreezeSummary};
-pub use summaries::{print_all_datasets, print_dataset_info, FreezeSummary};
+pub use summaries::{FreezeSummary, print_all_datasets, print_dataset_info};
 
-pub use errors::{err, ChunkError, CollectError, FileError, FreezeError, ParseError, R};
+pub use errors::{ChunkError, CollectError, FileError, FreezeError, ParseError, R, err};
 
 pub use collection::*;
 pub use execution::{ExecutionEnv, ExecutionEnvBuilder};

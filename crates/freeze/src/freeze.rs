@@ -1,9 +1,9 @@
 use crate::{
-    collect_partition, dataframes, err, reports, summaries, CollectError, Datatype, ExecutionEnv,
-    FileOutput, FreezeSummary, MetaDatatype, Partition, Query, Source,
+    CollectError, Datatype, ExecutionEnv, FileOutput, FreezeSummary, MetaDatatype, Partition,
+    Query, Source, collect_partition, dataframes, err, reports, summaries,
 };
 use chrono::{DateTime, Local};
-use futures::{stream::FuturesUnordered, StreamExt};
+use futures::{StreamExt, stream::FuturesUnordered};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -42,7 +42,7 @@ pub async fn freeze(
 
     // check dry run
     if env.dry {
-        return Ok(None)
+        return Ok(None);
     };
 
     // check if empty
@@ -51,7 +51,7 @@ pub async fn freeze(
         if env.verbose >= 1 {
             summaries::print_cryo_conclusion(&results, query, env)
         }
-        return Ok(Some(results))
+        return Ok(Some(results));
     }
 
     // create initial report
@@ -95,7 +95,7 @@ fn get_payloads(
             let paths = sink.get_paths(query, &partition, Some(vec![datatype.clone()]))?;
             if !sink.overwrite && paths.values().all(|path| path.exists()) {
                 skipping.push(partition);
-                continue
+                continue;
             }
 
             // check for path collisions
@@ -105,7 +105,7 @@ fn get_payloads(
             } else {
                 let message =
                     format!("output path collision: {:?}", paths_set.intersection(&all_paths));
-                return Err(err(&message))
+                return Err(err(&message));
             };
 
             let payload = (

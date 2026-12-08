@@ -3,8 +3,8 @@ use cryo_freeze::{BlockChunk, ParseError, Source};
 use polars::prelude::*;
 
 use crate::{
-    parse::blocks::{block_range_to_block_chunk, postprocess_block_chunks},
     Args,
+    parse::blocks::{block_range_to_block_chunk, postprocess_block_chunks},
 };
 
 use super::blocks::get_latest_block_number;
@@ -24,7 +24,7 @@ pub(crate) async fn parse_timestamps(
         for path in files {
             let column = if path.contains(':') {
                 path.split(':')
-                    .last()
+                    .next_back()
                     .ok_or(ParseError::ParseError("could not parse txs path column".to_string()))?
             } else {
                 "timestamp"
@@ -88,7 +88,7 @@ fn read_integer_column(path: &str, column: &str) -> Result<Vec<u64>, ParseError>
 
     match series.u32() {
         Ok(ca) => ca
-            .into_iter()
+            .iter()
             .map(|v| {
                 v.ok_or_else(|| ParseError::ParseError("timestamp missing".to_string()))
                     .map(|data| data.into())
@@ -96,7 +96,7 @@ fn read_integer_column(path: &str, column: &str) -> Result<Vec<u64>, ParseError>
             .collect(),
         Err(_e) => match series.u64() {
             Ok(ca) => ca
-                .into_iter()
+                .iter()
                 .map(|v| v.ok_or_else(|| ParseError::ParseError("timestamp missing".to_string())))
                 .collect(),
             Err(_e) => {
@@ -302,11 +302,7 @@ async fn timestamp_to_block_number(timestamp: u64, source: Arc<Source>) -> Resul
     }
 
     // If timestamp is between two different blocks, return the lower block.
-    if mid > 0 && block.header.timestamp > timestamp {
-        Ok(mid - 1)
-    } else {
-        Ok(mid)
-    }
+    if mid > 0 && block.header.timestamp > timestamp { Ok(mid - 1) } else { Ok(mid) }
 }
 
 async fn get_latest_timestamp(source: Arc<Source>) -> Result<u64, ParseError> {
@@ -322,56 +318,24 @@ async fn get_latest_timestamp(source: Arc<Source>) -> Result<u64, ParseError> {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
-
-    use alloy::{
-        providers::ProviderBuilder,
-        rpc::client::{BuiltInConnectionString, ClientBuilder, RpcClient},
-        transports::{layers::RetryBackoffLayer, BoxTransport},
-    };
-    use governor::{Quota, RateLimiter};
-
     use super::*;
-    use cryo_freeze::SourceLabels;
+    use crate::parse::source::parse_rpc_url;
+    use cryo_freeze::SourceOptions;
 
     async fn setup_source() -> Source {
-        let rpc_url = match crate::parse::source::parse_rpc_url(&Args::default()) {
-            Ok(url) => url,
-            Err(_) => std::process::exit(0),
-        };
-        let max_retry = 5;
-        let initial_backoff = 500;
-        let compute_units_per_second = 50;
-        let max_concurrent_requests = 100;
-        let retry_layer =
-            RetryBackoffLayer::new(max_retry, initial_backoff, compute_units_per_second);
-        let connect: BuiltInConnectionString =
-            rpc_url.parse().map_err(ParseError::ProviderError).unwrap();
-        let client: RpcClient<BoxTransport> = ClientBuilder::default()
-            .layer(retry_layer)
-            .connect_boxed(connect)
-            .await
-            .map_err(ParseError::ProviderError)
-            .unwrap()
-            .boxed();
-        let provider = ProviderBuilder::default().on_client(client);
-        let quota = Quota::per_second(NonZeroU32::new(15).unwrap())
-            .allow_burst(NonZeroU32::new(1).unwrap());
-        let rate_limiter = Some(RateLimiter::direct(quota));
-        let semaphore = tokio::sync::Semaphore::new(max_concurrent_requests as usize);
-
-        Source {
-            provider,
-            semaphore: Arc::new(Some(semaphore)),
-            rate_limiter: Arc::new(rate_limiter),
-            chain_id: 1,
+        let rpc_url = parse_rpc_url(&Args::default()).expect("an rpc url is required");
+        Source::connect(SourceOptions {
+            rpc_url,
+            requests_per_second: Some(15),
             inner_request_size: 1,
             max_concurrent_chunks: None,
-            rpc_url: "".to_string(),
-            labels: SourceLabels::default(),
-        }
+            ..Default::default()
+        })
+        .await
+        .expect("could not connect to rpc url")
     }
 
+    #[ignore = "needs a live RPC endpoint in ETH_RPC_URL"]
     #[tokio::test]
     async fn test_extrema_timestamp_to_block_number() {
         let source = setup_source().await;
@@ -381,6 +345,7 @@ mod tests {
         assert!(timestamp_to_block_number(1438260000, source).await.unwrap() == 0);
     }
 
+    #[ignore = "needs a live RPC endpoint in ETH_RPC_URL"]
     #[tokio::test]
     async fn test_latest_timestamp_to_block_number() {
         let source = setup_source().await;
@@ -399,6 +364,7 @@ mod tests {
         );
     }
 
+    #[ignore = "needs a live RPC endpoint in ETH_RPC_URL"]
     #[tokio::test]
     async fn test_timestamp_between_blocks() {
         let source = setup_source().await;
@@ -421,6 +387,7 @@ mod tests {
         assert!(timestamp_to_block_number(1438272169, source.clone()).await.unwrap() == 1016);
     }
 
+    #[ignore = "needs a live RPC endpoint in ETH_RPC_URL"]
     #[tokio::test]
     async fn test_parse_timestamp_number() {
         let source = setup_source().await;
@@ -477,6 +444,7 @@ mod tests {
         );
     }
 
+    #[ignore = "needs a live RPC endpoint in ETH_RPC_URL"]
     #[tokio::test]
     async fn test_parse_timestamp_range_to_block_number_range() {
         let source = setup_source().await;

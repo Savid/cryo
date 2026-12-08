@@ -4,6 +4,10 @@ use crate::types::Datatype;
 /// used when multiple datatypes are collected together
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum MultiDatatype {
+    /// EIP-7928 bal storage changes, bal storage reads, bal balance changes, bal nonce changes,
+    /// and bal code changes
+    BlockAccessLists,
+
     /// blocks and transactions
     BlocksAndTransactions,
 
@@ -24,6 +28,14 @@ impl MultiDatatype {
     /// individual datatypes
     pub fn datatypes(&self) -> Vec<Datatype> {
         match &self {
+            MultiDatatype::BlockAccessLists => vec![
+                Datatype::BalAccounts,
+                Datatype::BalBalanceChanges,
+                Datatype::BalCodeChanges,
+                Datatype::BalNonceChanges,
+                Datatype::BalStorageChanges,
+                Datatype::BalStorageReads,
+            ],
             MultiDatatype::BlocksAndTransactions => vec![Datatype::Blocks, Datatype::Transactions],
             MultiDatatype::CallTraceDerivatives => {
                 vec![Datatype::Contracts, Datatype::NativeTransfers, Datatype::Traces]
@@ -52,6 +64,7 @@ impl MultiDatatype {
     /// return all variants of multi datatype
     pub fn variants() -> Vec<MultiDatatype> {
         vec![
+            MultiDatatype::BlockAccessLists,
             MultiDatatype::BlocksAndTransactions,
             MultiDatatype::CallTraceDerivatives,
             MultiDatatype::GethStateDiffs,

@@ -1,6 +1,6 @@
 use crate::{
-    err, types::chunks::Subchunk, AddressChunk, BlockChunk, CallDataChunk, ChunkData, ChunkStats,
-    CollectError, Params, SlotChunk, TopicChunk, TransactionChunk,
+    AddressChunk, BlockChunk, CallDataChunk, ChunkData, ChunkStats, CollectError, Params,
+    SlotChunk, TopicChunk, TransactionChunk, err, types::chunks::Subchunk,
 };
 
 /// a dimension of chunking
@@ -199,7 +199,7 @@ macro_rules! label_partition {
                         return vec![Err(CollectError::CollectError(
                             "missing entries for partition dimension".to_string(),
                         ))]
-                        .into_iter()
+                        .into_iter();
                     }
                 };
                 let dls = match &$dim_labels {
@@ -209,7 +209,7 @@ macro_rules! label_partition {
                                 "number of chunks should equal number of labels for dim"
                                     .to_string(),
                             ))]
-                            .into_iter()
+                            .into_iter();
                         }
                         dls2.clone()
                     }
@@ -254,7 +254,7 @@ impl Partition {
         if stored_pieces.len() != partitioned_by.len() {
             return Err(CollectError::CollectError(
                 "self.label length must match number of partition dimensions".to_string(),
-            ))
+            ));
         }
 
         let mut pieces = Vec::new();
@@ -396,7 +396,7 @@ impl Partition {
             _ => {
                 return Err(CollectError::CollectError(
                     "insufficient block information present in partition".to_string(),
-                ))
+                ));
             }
         };
 

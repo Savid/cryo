@@ -23,7 +23,7 @@ async fn main() -> Result<()> {
             // handle debug build
             #[cfg(debug_assertions)]
             {
-                return Err(eyre::Report::from(e))
+                return Err(eyre::Report::from(e));
             }
 
             // handle release build

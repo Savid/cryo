@@ -7,6 +7,10 @@
     attr(deny(warnings, rust_2018_idioms), allow(dead_code, unused_variables))
 ))]
 
+/// The polars version this crate's dataframes come from, re-exported so that consumers read
+/// them without pinning polars themselves
+pub use polars;
+
 mod collect;
 mod datasets;
 mod freeze;
