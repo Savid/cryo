@@ -99,10 +99,10 @@ impl CollectByTransaction for GasDimensions {
 /// How much of each transaction's gas was execution gas and how much was state gas.
 ///
 /// [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037) meters execution and state separately and
-/// makes a block's `gas_used` the larger of the two sums, while a receipt keeps charging their
-/// total, so the two stop being the same kind of number. No receipt or block field carries the
-/// split; the top-level frame of the call tracer does, which is what this dataset reads, one row
-/// per transaction.
+/// makes a block's `gas_used` the larger of the two sums, while a receipt charges one figure that
+/// is neither sum, so the two stop being the same kind of number. No receipt or block field carries
+/// the split; the top-level frame of the call tracer does, which is what this dataset reads, one
+/// row per transaction.
 ///
 /// `gas_used` is the receipt's figure. `execution_gas_used` is what the transaction contributed to
 /// the block's execution dimension, before the refund and including the calldata floor, so it is
