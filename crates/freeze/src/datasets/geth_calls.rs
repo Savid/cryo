@@ -35,7 +35,9 @@ impl CollectByBlock for GethCalls {
 
     async fn extract(request: Params, source: Arc<Source>, query: Arc<Query>) -> R<Self::Response> {
         let schema = query.schemas.get_schema(&Datatype::GethCalls)?;
-        let include_transaction = schema.has_column("transaction_hash");
+        // a row's index is its trace's position, which only the block's transactions can check
+        let include_transaction =
+            schema.has_column("transaction_hash") | schema.has_column("transaction_index");
         let block_number = request.block_number()? as u32;
         source
             .geth_debug_trace_block_calls(block_number, include_transaction, CallConfig::default())

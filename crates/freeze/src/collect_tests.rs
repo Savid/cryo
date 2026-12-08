@@ -184,18 +184,17 @@ async fn traces_out_of_block_order_fail() {
     }))
     .await;
 
-    let result = collect(
-        query(
-            Datatype::GasDimensions,
-            &["block_number", "transaction_index", "transaction_hash", "gas_used"],
-            1,
-            1,
-        ),
-        Arc::new(source),
-    )
-    .await;
+    let source = Arc::new(source);
 
-    assert!(matches!(result, Err(CollectError::CollectError(_))), "{result:?}");
+    for columns in [
+        &["block_number", "transaction_index", "transaction_hash", "gas_used"][..],
+        &["block_number", "transaction_index", "gas_used"][..],
+    ] {
+        let result =
+            collect(query(Datatype::GasDimensions, columns, 1, 1), Arc::clone(&source)).await;
+
+        assert!(matches!(result, Err(CollectError::CollectError(_))), "{columns:?}: {result:?}");
+    }
 }
 
 // The blocks of a range arrive in whatever order their requests finish, and the rows of one
