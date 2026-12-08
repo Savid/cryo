@@ -21,7 +21,7 @@ pub struct Blocks {
     extra_data: Vec<Vec<u8>>,
     logs_bloom: Vec<Option<Vec<u8>>>,
     timestamp: Vec<Option<u32>>,
-    difficulty: Vec<u64>,
+    difficulty: Vec<Option<u64>>,
     total_difficulty: Vec<Option<U256>>,
     size: Vec<Option<u64>>,
     mix_hash: Vec<Option<Vec<u8>>>,
@@ -119,9 +119,9 @@ pub(crate) fn process_block(block: AnyRpcBlock, columns: &mut Blocks, schema: &T
     store!(schema, columns, extra_data, block.header.extra_data.to_vec());
     store!(schema, columns, logs_bloom, Some(block.header.logs_bloom.to_vec()));
     store!(schema, columns, timestamp, u32::try_from(block.header.timestamp).ok());
-    // a difficulty above u64::MAX, which no chain this runs against has reached, saturates rather
-    // than wrapping to a small number that reads as a real difficulty
-    store!(schema, columns, difficulty, block.header.difficulty.saturating_to::<u64>());
+    // a difficulty too wide for the column, such as Gnosis's AuRa difficulty of 2^128 - 2, is
+    // absent like every other value that does not fit
+    store!(schema, columns, difficulty, u64::try_from(block.header.difficulty).ok());
     store!(schema, columns, total_difficulty, block.header.total_difficulty);
     store!(schema, columns, base_fee_per_gas, block.header.base_fee_per_gas);
     store!(schema, columns, size, block.header.size.and_then(|v| u64::try_from(v).ok()));
@@ -222,12 +222,12 @@ mod tests {
         );
     }
 
-    // a difficulty above u64::MAX used to wrap to a small number that read as a real one
     #[test]
-    fn a_difficulty_above_u64_saturates() {
-        let columns = collect(block(&[("difficulty", "0x1ffffffffffffffffff".into())]));
+    fn a_difficulty_too_wide_for_the_column_is_absent() {
+        let columns =
+            collect(block(&[("difficulty", "0xfffffffffffffffffffffffffffffffe".into())]));
 
-        assert_eq!(columns.difficulty, vec![u64::MAX]);
+        assert_eq!(columns.difficulty, vec![None]);
     }
 
     #[test]
@@ -236,7 +236,7 @@ mod tests {
 
         assert_eq!(columns.base_fee_per_gas, vec![None]);
         assert_eq!(columns.blob_gas_used, vec![None]);
-        assert_eq!(columns.difficulty, vec![0]);
+        assert_eq!(columns.difficulty, vec![Some(0)]);
         assert_eq!(columns.excess_blob_gas, vec![None]);
         assert_eq!(columns.parent_beacon_block_root, vec![None]);
         assert_eq!(columns.requests_hash, vec![None]);
