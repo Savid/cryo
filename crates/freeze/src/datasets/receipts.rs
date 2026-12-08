@@ -54,8 +54,10 @@ impl CollectByBlock for Receipts {
                 }
             }
             Ok(Some(receipts)) => Ok(receipts),
-            Ok(None) => Err(CollectError::DataUnavailable(format!(
-                "eth_getBlockReceipts returned no receipts for block {block_number}"
+            // a node that does not know the block answers with null, which says nothing about
+            // whether the block has receipts
+            Ok(None) => Err(CollectError::CollectError(format!(
+                "eth_getBlockReceipts does not know block {block_number}"
             ))),
             // a node without eth_getBlockReceipts is asked for each receipt in turn, which costs
             // one request per transaction; any other failure is that failure, not a reason to
