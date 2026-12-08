@@ -34,9 +34,10 @@ impl CollectByTransaction for BalStorageReads {
     type Response = ();
 }
 
-/// The storage slots a block read without writing, from its EIP-7928 block access list.
+/// The storage slots a block read, or wrote back to the value they held, and never changed, from
+/// its EIP-7928 block access list.
 ///
-/// A slot a transaction wrote is in `bal_storage_changes` instead; the two lists are disjoint.
+/// A slot a transaction changed is in `bal_storage_changes` instead; the two lists are disjoint.
 pub(crate) fn process_bal_storage_reads(
     response: &BlockAccessListResponse,
     columns: &mut BalStorageReads,
