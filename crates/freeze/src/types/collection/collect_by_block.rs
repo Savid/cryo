@@ -1,4 +1,4 @@
-use super::collect_generic::{fetch_partition, join_partition_handles};
+use super::collect_generic::fetch_partition;
 use crate::{CollectError, Datatype, Params, Partition, Query, Source, ToDataFrames};
 use polars::prelude::*;
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ pub trait CollectByBlock: 'static + Send + Default + ToDataFrames {
         )
         .await?;
         let columns = Self::transform_channel(receiver, &query).await?;
-        join_partition_handles(handles).await?;
+        handles.join().await?;
         columns.create_dfs(&query.schemas, chain_id)
     }
 

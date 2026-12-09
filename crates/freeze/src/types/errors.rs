@@ -89,7 +89,7 @@ pub enum CollectError {
     TooManyRequestsError,
 
     /// Generic RPC Error
-    #[error("RPC call error")]
+    #[error("RPC call error: {0}")]
     RPCError(String),
 }
 

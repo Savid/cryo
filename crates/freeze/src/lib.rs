@@ -22,3 +22,5 @@ pub use datasets::*;
 pub use freeze::freeze;
 pub use multi_datasets::*;
 pub use types::*;
+#[cfg(test)]
+mod collect_tests;

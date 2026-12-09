@@ -237,6 +237,12 @@ pub(crate) fn process_transaction(
     timestamp: Option<u32>,
     gas_price: Option<u64>,
 ) -> R<()> {
+    if let Some(receipt) = receipt.as_ref() &&
+        receipt.transaction_hash != tx.tx_hash()
+    {
+        return Err(err("a receipt does not belong to the transaction it was paired with"));
+    }
+
     let success = if exclude_failed | schema.has_column("success") {
         let success = tx_success(&receipt)?;
         if exclude_failed & (success == Some(false)) {
@@ -246,12 +252,6 @@ pub(crate) fn process_transaction(
     } else {
         None
     };
-
-    if let Some(receipt) = receipt.as_ref() &&
-        receipt.transaction_hash != tx.tx_hash()
-    {
-        return Err(err("a receipt does not belong to the transaction it was paired with"));
-    }
 
     let view = TransactionView::of(&tx);
     let input = view.input();

@@ -37,7 +37,9 @@ impl CollectByBlock for GasDimensions {
 
     async fn extract(request: Params, source: Arc<Source>, query: Arc<Query>) -> R<Self::Response> {
         let schema = query.schemas.get_schema(&Datatype::GasDimensions)?;
-        let include_transaction = schema.has_column("transaction_hash");
+        // a row's index is its trace's position, which only the block's transactions can check
+        let include_transaction =
+            schema.has_column("transaction_hash") | schema.has_column("transaction_index");
         let block_number = request.block_number()? as u32;
         let (block, transactions, frames) = source
             .geth_debug_trace_block_calls(
@@ -97,20 +99,15 @@ impl CollectByTransaction for GasDimensions {
 /// How much of each transaction's gas was execution gas and how much was state gas.
 ///
 /// [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037) meters execution and state separately and
-/// makes a block's `gas_used` the larger of the two sums, while a receipt keeps charging their
-/// total, so the two stop being the same kind of number. No receipt or block field carries the
-/// split; the top-level frame of the call tracer does, which is what this dataset reads, one row
-/// per transaction.
+/// makes a block's `gas_used` the larger of the two sums, while a receipt charges one figure that
+/// is neither sum, so the two stop being the same kind of number. No receipt or block field carries
+/// the split; the top-level frame of the call tracer does, which is what this dataset reads, one
+/// row per transaction.
 ///
 /// `gas_used` is the receipt's figure. `execution_gas_used` is what the transaction contributed to
 /// the block's execution dimension, before the refund and including the calldata floor, so it is
-/// not a share of `gas_used`. The fields a node leaves out, which is every node on a chain before
-/// the fork, are null.
-/// a gas figure the tracer reports, which no block gas limit lets exceed a u64
-fn gas(value: Option<U256>) -> Option<u64> {
-    value.and_then(|value| u64::try_from(value).ok())
-}
-
+/// not a share of `gas_used`. The fields a node leaves out are null: every field before the fork,
+/// and `state_gas_refund` from a tracer that does not report one, which geth and ethrex do not.
 pub(crate) fn process_gas_dimensions(
     response: GasDimensionsResponse,
     columns: &mut GasDimensions,
@@ -134,6 +131,11 @@ pub(crate) fn process_gas_dimensions(
         store!(schema, columns, state_gas_refund, gas(frame.state_gas_refund));
     }
     Ok(())
+}
+
+/// a gas figure the tracer reports, which no block gas limit lets exceed a u64
+fn gas(value: Option<U256>) -> Option<u64> {
+    value.and_then(|value| u64::try_from(value).ok())
 }
 
 #[cfg(test)]

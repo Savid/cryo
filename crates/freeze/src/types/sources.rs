@@ -170,10 +170,11 @@ impl Source {
             options.initial_backoff,
             options.compute_units_per_second,
         );
-        let client =
-            ClientBuilder::default().layer(retry).connect(&rpc_url).await.map_err(|e| {
-                CollectError::RPCError(format!("could not connect to {rpc_url}: {e}"))
-            })?;
+        let client = ClientBuilder::default()
+            .layer(retry)
+            .connect(&rpc_url)
+            .await
+            .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?;
         let provider = RootProvider::<AnyNetwork>::new(client);
         let chain_id = provider
             .get_chain_id()
@@ -482,16 +483,27 @@ impl Source {
         include_transactions: bool,
     ) -> Result<(Option<u32>, Option<Vec<B256>>, BlockAccessList)> {
         let block_access_list = self.get_block_access_list(block as u64).await?;
+        let header_block = self
+            .get_block(block as u64, BlockTransactionsKind::Hashes)
+            .await?
+            .ok_or(CollectError::CollectError("could not find block".to_string()))?
+            .into_inner();
+
+        // the header commits to the list, so a list the node serves wrongly, or one of another
+        // block after a reorg between the two requests, fails rather than becoming rows
+        if let Some(expected) = header_block.header.block_access_list_hash &&
+            alloy::eips::eip7928::compute_block_access_list_hash(&block_access_list) != expected
+        {
+            return Err(CollectError::CollectError(format!(
+                "the block access list of block {block} does not hash to the header's \
+                 block_access_list_hash"
+            )));
+        }
 
         let transactions = if include_transactions {
-            let transactions = self
-                .get_block(block as u64, BlockTransactionsKind::Hashes)
-                .await?
-                .ok_or(CollectError::CollectError("could not find block".to_string()))?
-                .into_inner()
-                .transactions;
             Some(
-                transactions
+                header_block
+                    .transactions
                     .as_hashes()
                     .ok_or_else(|| {
                         CollectError::CollectError("block has no transaction hashes".to_string())
@@ -914,8 +926,15 @@ impl Source {
         }
 
         // a trace names the transaction it is of, so the traces are read by what the node called
-        // them rather than lined up against a separately fetched block by position
-        let txs = if traced.iter().all(Option::is_some) { traced } else { txs };
+        // them rather than lined up against a separately fetched block by position; a row's index
+        // is still its position, so the traces have to be in the block's order
+        let named = traced.iter().all(Option::is_some);
+        if named && include_transaction_hashes && traced != txs {
+            return Err(CollectError::CollectError(format!(
+                "the traces of block {block_number} are not of its transactions in block order"
+            )));
+        }
+        let txs = if named { traced } else { txs };
 
         Ok((block, txs, calls))
     }

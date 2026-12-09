@@ -47,11 +47,12 @@ impl CollectByTransaction for Withdrawals {
 
 /// The validator withdrawals a block paid out.
 ///
-/// `amount` is in Gwei, as the consensus layer denominates a withdrawal and as the block reports
-/// it, and not in wei like every other value column.
+/// `amount` is what the block reports, which is not in wei like every other value column: on
+/// Ethereum it is Gwei of ETH, credited to the address outside transaction execution, so it
+/// appears in no trace and in no state diff. Other chains pay out something else; on Gnosis it is
+/// a claim on mGNO, and the address's balance does not change.
 ///
-/// A withdrawal is credited outside transaction execution, so it appears in no trace and in no
-/// state diff. A block from before [EIP-4895](https://eips.ethereum.org/EIPS/eip-4895) carries no
+/// A block from before [EIP-4895](https://eips.ethereum.org/EIPS/eip-4895) carries no
 /// withdrawals at all, and has no rows rather than empty ones.
 pub(crate) fn process_withdrawals(block: &AnyRpcBlock, columns: &mut Withdrawals, schema: &Table) {
     let Some(withdrawals) = block.withdrawals.as_ref() else { return };
