@@ -345,3 +345,58 @@ async fn a_block_access_list_that_does_not_hash_to_the_header_fails() {
     assert!(matches!(wrong, Err(CollectError::CollectError(_))), "{wrong:?}");
     assert_eq!(right.unwrap().height(), 1);
 }
+
+// A minimal proxy (EIP-1167) deployed on mainnet in block 23000026, whose init code differs from
+// the runtime code it returns, so each hash belongs to exactly one of them.
+#[tokio::test]
+async fn a_contract_hashes_its_init_code_and_its_code_each_into_its_own_column() {
+    let init = "0x3d602d80600a3d3981f3363d3d373d3d3d363d73fe02a32cbe0cb9ad9a945576a5bb53a3c123a3a35af43d82803e903d91602b57fd5bf3";
+    let code = "0x363d3d373d3d3d363d73fe02a32cbe0cb9ad9a945576a5bb53a3c123a3a35af43d82803e903d91602b57fd5bf3";
+    let source = stub(Arc::new(move |method, _params| match method {
+        "trace_block" => serde_json::json!({ "result": [{
+            "action": {
+                "from": "0x2971adfa57b20e5a416ae5a708a8655a9c74f723",
+                "gas": "0x10000",
+                "init": init,
+                "value": "0x0",
+                "creationMethod": "create"
+            },
+            "blockHash": hash(0xbb),
+            "blockNumber": 1,
+            "result": {
+                "address": "0x9f1eb7bf7b105bd7baa144286c836ccb85d41417",
+                "code": code,
+                "gasUsed": "0x5208"
+            },
+            "subtraces": 0,
+            "traceAddress": [],
+            "transactionHash": hash(0xa),
+            "transactionPosition": 0,
+            "type": "create"
+        }]}),
+        other => panic!("unexpected {other}"),
+    }))
+    .await;
+
+    let df = collect(
+        query(
+            Datatype::Contracts,
+            &["block_number", "create_index", "init_code_hash", "code_hash"],
+            1,
+            1,
+        ),
+        Arc::new(source),
+    )
+    .await
+    .unwrap();
+
+    let column = |name: &str| df.column(name).unwrap().str().unwrap().get(0).unwrap().to_string();
+    assert_eq!(
+        column("init_code_hash"),
+        "0x269179116bc54c44db2053d1b6076ac2eacd45b921cf397525f967ff87095344"
+    );
+    assert_eq!(
+        column("code_hash"),
+        "0xf51217697e54d3e7c4d961223d0ec7a0f4962b08eb43d9e27c22df8e30b6b3e1"
+    );
+}
