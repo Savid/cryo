@@ -58,6 +58,12 @@ pub enum CollectError {
     #[error("Data unavailable: {0}")]
     DataUnavailable(String),
 
+    /// A response larger than the node or the collection's limits allow, such as a trace over
+    /// the node's response size cap or more bytes than a [`crate::ResponseBudget`] holds. Asking
+    /// for the same data again gets the same answer, so only a smaller request can succeed.
+    #[error("Response too large: {0}")]
+    TooLarge(String),
+
     /// Parse error
     #[error(transparent)]
     ParseError(#[from] ParseError),

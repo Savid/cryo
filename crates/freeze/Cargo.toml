@@ -30,4 +30,5 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 thousands = { workspace = true }
 tokio = { workspace = true }
+tower = { workspace = true }
 url = "2.5.2"
