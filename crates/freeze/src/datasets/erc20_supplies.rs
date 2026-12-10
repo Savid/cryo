@@ -42,7 +42,7 @@ impl CollectByBlock for Erc20Supplies {
         call_data.extend(request.address()?);
         let block_number = request.ethers_block_number()?;
         let contract = request.ethers_address()?;
-        let output = source.call2(contract, call_data, block_number).await.ok();
+        let output = call_output(source.call2(contract, call_data, block_number).await)?;
         let output = output.map(|x| U256::from_be_slice(x.as_ref()));
         Ok((request.block_number()? as u32, request.address()?, output))
     }

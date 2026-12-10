@@ -1,6 +1,6 @@
 use crate::{
     CollectError, Datatype, ExecutionEnv, FileOutput, FreezeSummary, MetaDatatype, Partition,
-    Query, Source, collect_partition, dataframes, err, reports, summaries,
+    Query, ResponseBudget, Source, budget, collect_partition, dataframes, err, reports, summaries,
 };
 use chrono::{DateTime, Local};
 use futures::{StreamExt, stream::FuturesUnordered};
@@ -140,10 +140,11 @@ async fn freeze_partitions(
 
     // spawn task for each partition
     let mut futures = FuturesUnordered::new();
+    let budget = ResponseBudget::current();
     for payload in payloads.into_iter() {
-        futures.push(tokio::spawn(
-            async move { (payload.0.clone(), freeze_partition(payload).await) },
-        ));
+        futures.push(tokio::spawn(budget::within(budget.clone(), async move {
+            (payload.0.clone(), freeze_partition(payload).await)
+        })));
     }
 
     // aggregate results

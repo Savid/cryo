@@ -11,6 +11,17 @@ pub fn err(message: &str) -> CollectError {
     CollectError::CollectError(message.to_string())
 }
 
+/// The output of a call, or `None` when the call failed, such as by reverting. A response over the
+/// collection's limits still fails the collection: read as a failed call, a missing answer would
+/// pass for the contract's own.
+pub(crate) fn call_output<T>(result: R<T>) -> R<Option<T>> {
+    match result {
+        Ok(output) => Ok(Some(output)),
+        Err(e @ CollectError::TooLarge(_)) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Error related to running freeze function
 #[derive(Error, Debug)]
 pub enum FreezeError {

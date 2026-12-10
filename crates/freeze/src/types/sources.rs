@@ -30,12 +30,7 @@ use alloy::{
         },
     },
     serde::WithOtherFields,
-    transports::{
-        RpcError, TransportErrorKind,
-        http::{Http, HttpTransportSettings},
-        layers::RetryBackoffLayer,
-        utils::guess_local_url,
-    },
+    transports::{RpcError, TransportErrorKind, layers::RetryBackoffLayer, utils::guess_local_url},
 };
 use governor::{
     clock::DefaultClock,
@@ -46,7 +41,7 @@ use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 
 use crate::{
     CollectError,
-    budget::{ResponseBudgetExceeded, ResponseBudgetLayer},
+    budget::{BudgetedHttp, ResponseBudgetExceeded, ResponseBudgetLayer, ResponseTooLarge},
 };
 
 /// RateLimiter based on governor crate
@@ -143,9 +138,10 @@ pub struct SourceOptions {
     pub max_concurrent_chunks: Option<u64>,
     /// Blocks per log request
     pub inner_request_size: u64,
-    /// The largest response body read over HTTP, unlimited when `None`. A larger one fails its
-    /// request with [`CollectError::TooLarge`] as soon as it is known to be larger, before the
-    /// rest of it is read.
+    /// The largest response body read, unlimited when `None`. A larger one fails its request with
+    /// [`CollectError::TooLarge`] as soon as it is known to be larger, before the rest of it is
+    /// read. Only HTTP endpoints take a limit: [`Source::connect`] refuses one for a WebSocket or
+    /// IPC endpoint rather than ignore it.
     pub max_response_bytes: Option<usize>,
 }
 
@@ -183,19 +179,23 @@ impl Source {
             options.initial_backoff,
             options.compute_units_per_second,
         );
-        let builder = ClientBuilder::default().layer(retry).layer(ResponseBudgetLayer);
-        let client = match options.max_response_bytes {
-            Some(max) if rpc_url.starts_with("http") => {
-                let url = rpc_url
-                    .parse()
-                    .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?;
-                let settings = HttpTransportSettings::new().with_max_response_size(max);
-                builder.transport(Http::new(url).with_settings(settings), guess_local_url(&rpc_url))
-            }
-            _ => builder
+        let builder = ClientBuilder::default().layer(retry);
+        let client = if rpc_url.starts_with("http://") || rpc_url.starts_with("https://") {
+            let url = rpc_url
+                .parse()
+                .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?;
+            let transport = BudgetedHttp::new(url, options.max_response_bytes);
+            builder.transport(transport, guess_local_url(&rpc_url))
+        } else if options.max_response_bytes.is_some() {
+            return Err(CollectError::RPCError(
+                "max_response_bytes applies to HTTP endpoints only".to_string(),
+            ));
+        } else {
+            builder
+                .layer(ResponseBudgetLayer)
                 .connect(&rpc_url)
                 .await
-                .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?,
+                .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?
         };
         let provider = RootProvider::<AnyNetwork>::new(client);
         let chain_id = provider
@@ -487,6 +487,9 @@ impl Source {
                      {block_num}: {e}"
                 )))
             }
+            Err(e) if Self::is_too_large(&e) => Err(CollectError::TooLarge(format!(
+                "eth_getBlockAccessList for block {block_num}: {e}"
+            ))),
             Err(e) => Err(CollectError::CollectError(format!(
                 "eth_getBlockAccessList failed for block {block_num}: {e}"
             ))),
@@ -1231,13 +1234,13 @@ impl Source {
         match error {
             RpcError::Transport(TransportErrorKind::Custom(error)) => {
                 error.downcast_ref::<ResponseBudgetExceeded>().is_some() ||
-                    // alloy's own message for a body over `max_response_bytes`
-                    error.to_string().starts_with("response body exceeds")
+                    error.downcast_ref::<ResponseTooLarge>().is_some()
             }
             // jsonrpsee's code for a response over the node's --rpc.max-response-size, and the
-            // message reth's tracer stops a trace with once it outgrows its memory limit
+            // message reth's tracer stops a trace with once it outgrows --rpc.max-trace-bytes
             RpcError::ErrorResp(response) => {
-                response.code == -32008 || response.message.contains("byte limit exceeded")
+                response.code == -32008 ||
+                    response.message.contains("trace recorded byte limit exceeded")
             }
             _ => false,
         }
@@ -1355,9 +1358,14 @@ mod tests {
         for answer in answers {
             let source = source_answering(answer.clone(), false).await;
 
-            let error = source.trace_block(1).await.expect_err("an error");
+            let trace = source.trace_block(1).await.expect_err("an error");
+            let block_access_list = source.get_block_access_list(1).await.expect_err("an error");
 
-            assert!(matches!(error, CollectError::TooLarge(_)), "{answer} gave {error:?}");
+            assert!(matches!(trace, CollectError::TooLarge(_)), "{answer} gave {trace:?}");
+            assert!(
+                matches!(block_access_list, CollectError::TooLarge(_)),
+                "{answer} gave {block_access_list:?}"
+            );
         }
         let other = source_answering(
             serde_json::json!({ "code": -32603, "message": "internal error" }),
@@ -1366,6 +1374,19 @@ mod tests {
         .await;
         let error = other.trace_block(1).await.expect_err("an error");
         assert!(matches!(error, CollectError::ProviderError(_)), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_response_cap_on_an_endpoint_that_cannot_take_one_is_refused() {
+        let options = SourceOptions {
+            rpc_url: "ws://127.0.0.1:1".to_string(),
+            max_response_bytes: Some(1),
+            ..Default::default()
+        };
+
+        let error = Source::connect(options).await.expect_err("an error");
+
+        assert!(matches!(error, CollectError::RPCError(_)), "got {error:?}");
     }
 
     #[tokio::test]

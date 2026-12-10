@@ -5,11 +5,15 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     task,
+    time::Duration,
 };
 
 use alloy::{
     rpc::json_rpc::{RequestPacket, Response, ResponsePacket, ResponsePayload},
-    transports::{TransportError, TransportErrorKind, TransportFut},
+    transports::{
+        TransportError, TransportErrorKind, TransportFut, TransportResult,
+        http::reqwest::{self, header::RETRY_AFTER},
+    },
 };
 use tower::{Layer, Service};
 
@@ -24,9 +28,14 @@ tokio::task_local! {
 /// and it fails with [`CollectError::TooLarge`](crate::CollectError::TooLarge) once the node has
 /// sent it more than the limit, rather than growing until the process runs out of memory.
 ///
-/// The count covers the requests a collection makes over HTTP, WebSocket or IPC. A single response
-/// is counted once it has arrived, so cap the size of one response with
-/// [`SourceOptions::max_response_bytes`](crate::SourceOptions::max_response_bytes) as well.
+/// Over HTTP a response is charged as its body arrives, all of it at once when the node says how
+/// long it is, so every request still downloading stops as soon as the budget runs out. Over
+/// WebSocket and IPC a response is charged once it has arrived whole, so each request in flight
+/// can hold one whole response beyond the budget. A collection holds about twice what it has
+/// received while it turns responses into rows.
+///
+/// The budget covers [`collect`](crate::collect), [`collect_partition`](crate::collect_partition)
+/// and [`freeze`](crate::freeze), including the tasks they spawn.
 #[derive(Debug)]
 pub struct ResponseBudget {
     limit: u64,
@@ -42,11 +51,6 @@ impl ResponseBudget {
     /// The response bytes the collection has received so far
     pub fn received(&self) -> u64 {
         self.received.load(Ordering::Relaxed)
-    }
-
-    /// The most response bytes the collection may receive
-    pub fn limit(&self) -> u64 {
-        self.limit
     }
 
     /// Runs `collection` with this budget applied to every request it makes, including the
@@ -79,12 +83,116 @@ pub(crate) async fn within<F: Future>(budget: Option<Arc<ResponseBudget>>, task:
 /// The node sent a collection more than its [`ResponseBudget`].
 #[derive(Debug, thiserror::Error)]
 #[error("the node sent this collection {received} response bytes, more than its limit of {limit}")]
-pub struct ResponseBudgetExceeded {
+pub(crate) struct ResponseBudgetExceeded {
     limit: u64,
     received: u64,
 }
 
-/// Charges every response to the [`ResponseBudget`] of the collection that asked for it.
+/// A response body longer than [`SourceOptions::max_response_bytes`](crate::SourceOptions).
+#[derive(Debug, thiserror::Error)]
+#[error("the response body exceeds {max} bytes")]
+pub(crate) struct ResponseTooLarge {
+    max: usize,
+}
+
+/// A JSON-RPC transport over HTTP that charges each response to the [`ResponseBudget`] of the
+/// collection that asked for it while the body arrives, and refuses a body longer than
+/// `max_response_bytes`.
+#[derive(Clone, Debug)]
+pub(crate) struct BudgetedHttp {
+    client: reqwest::Client,
+    url: reqwest::Url,
+    max_response_bytes: Option<usize>,
+}
+
+impl BudgetedHttp {
+    pub(crate) fn new(url: reqwest::Url, max_response_bytes: Option<usize>) -> Self {
+        Self { client: reqwest::Client::new(), url, max_response_bytes }
+    }
+
+    async fn send(self, request: RequestPacket) -> TransportResult<ResponsePacket> {
+        let mut response = self
+            .client
+            .post(self.url.clone())
+            .json(&request)
+            .headers(request.headers())
+            .send()
+            .await
+            .map_err(TransportErrorKind::custom)?;
+        let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse().ok())
+            .map(Duration::from_secs);
+        let body = self.read(&mut response).await?;
+
+        if !status.is_success() {
+            if let Ok(packet) = serde_json::from_slice::<ResponsePacket>(&body) &&
+                packet.is_error()
+            {
+                return Ok(packet);
+            }
+            return Err(TransportErrorKind::http_error_with_retry_after(
+                status.as_u16(),
+                String::from_utf8_lossy(&body).into_owned(),
+                retry_after,
+            ));
+        }
+        serde_json::from_slice(&body).map_err(|e| {
+            let text = &body[..body.len().min(MAX_ERROR_BODY)];
+            TransportError::deser_err(e, String::from_utf8_lossy(text))
+        })
+    }
+
+    async fn read(&self, response: &mut reqwest::Response) -> TransportResult<Vec<u8>> {
+        let budget = ResponseBudget::current();
+        let length = response.content_length();
+        if let (Some(max), Some(length)) = (self.max_response_bytes, length) &&
+            length > max as u64
+        {
+            return Err(TransportErrorKind::custom(ResponseTooLarge { max }));
+        }
+        if let (Some(budget), Some(length)) = (&budget, length) {
+            budget.charge(length).map_err(TransportErrorKind::custom)?;
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(TransportErrorKind::custom)? {
+            if let Some(max) = self.max_response_bytes &&
+                body.len() + chunk.len() > max
+            {
+                return Err(TransportErrorKind::custom(ResponseTooLarge { max }));
+            }
+            if let (Some(budget), None) = (&budget, length) {
+                budget.charge(chunk.len() as u64).map_err(TransportErrorKind::custom)?;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    }
+}
+
+/// The longest part of a body that did not parse quoted in the error.
+const MAX_ERROR_BODY: usize = 4096;
+
+impl Service<RequestPacket> for BudgetedHttp {
+    type Response = ResponsePacket;
+    type Error = TransportError;
+    type Future = TransportFut<'static>;
+
+    fn poll_ready(&mut self, _cx: &mut task::Context<'_>) -> task::Poll<Result<(), Self::Error>> {
+        task::Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: RequestPacket) -> Self::Future {
+        Box::pin(self.clone().send(request))
+    }
+}
+
+/// Charges every response to the [`ResponseBudget`] of the collection that asked for it, once it
+/// has arrived. [`BudgetedHttp`] charges its own responses as they arrive, so this is for the
+/// WebSocket and IPC transports.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ResponseBudgetLayer;
 
@@ -158,7 +266,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_budget_reaches_the_tasks_a_collection_spawns() {
+    async fn a_budget_passed_on_with_within_reaches_a_spawned_task() {
         let budget = ResponseBudget::new(10);
 
         let seen = Arc::clone(&budget)
