@@ -30,7 +30,7 @@ use alloy::{
         },
     },
     serde::WithOtherFields,
-    transports::{RpcError, TransportErrorKind, layers::RetryBackoffLayer},
+    transports::{RpcError, TransportErrorKind, layers::RetryBackoffLayer, utils::guess_local_url},
 };
 use governor::{
     clock::DefaultClock,
@@ -39,7 +39,10 @@ use governor::{
 };
 use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 
-use crate::CollectError;
+use crate::{
+    CollectError,
+    budget::{BudgetedHttp, ResponseBudgetExceeded, ResponseBudgetLayer, ResponseTooLarge},
+};
 
 /// RateLimiter based on governor crate
 pub type RateLimiter = governor::RateLimiter<NotKeyed, InMemoryState, DefaultClock, NoOpMiddleware>;
@@ -135,6 +138,11 @@ pub struct SourceOptions {
     pub max_concurrent_chunks: Option<u64>,
     /// Blocks per log request
     pub inner_request_size: u64,
+    /// The largest response body read, unlimited when `None`. A larger one fails its request with
+    /// [`CollectError::TooLarge`] as soon as it is known to be larger, before the rest of it is
+    /// read. Only HTTP endpoints take a limit: [`Source::connect`] refuses one for a WebSocket or
+    /// IPC endpoint rather than ignore it.
+    pub max_response_bytes: Option<usize>,
 }
 
 impl SourceOptions {
@@ -155,6 +163,7 @@ impl Default for SourceOptions {
             max_concurrent_requests: Some(DEFAULT_MAX_CONCURRENT_REQUESTS),
             max_concurrent_chunks: Some(DEFAULT_MAX_CONCURRENT_CHUNKS),
             inner_request_size: DEFAULT_INNER_REQUEST_SIZE,
+            max_response_bytes: None,
         }
     }
 }
@@ -170,11 +179,24 @@ impl Source {
             options.initial_backoff,
             options.compute_units_per_second,
         );
-        let client = ClientBuilder::default()
-            .layer(retry)
-            .connect(&rpc_url)
-            .await
-            .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?;
+        let builder = ClientBuilder::default().layer(retry);
+        let client = if rpc_url.starts_with("http://") || rpc_url.starts_with("https://") {
+            let url = rpc_url
+                .parse()
+                .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?;
+            let transport = BudgetedHttp::new(url, options.max_response_bytes);
+            builder.transport(transport, guess_local_url(&rpc_url))
+        } else if options.max_response_bytes.is_some() {
+            return Err(CollectError::RPCError(
+                "max_response_bytes applies to HTTP endpoints only".to_string(),
+            ));
+        } else {
+            builder
+                .layer(ResponseBudgetLayer)
+                .connect(&rpc_url)
+                .await
+                .map_err(|e| CollectError::RPCError(format!("could not connect: {e}")))?
+        };
         let provider = RootProvider::<AnyNetwork>::new(client);
         let chain_id = provider
             .get_chain_id()
@@ -465,6 +487,9 @@ impl Source {
                      {block_num}: {e}"
                 )))
             }
+            Err(e) if Self::is_too_large(&e) => Err(CollectError::TooLarge(format!(
+                "eth_getBlockAccessList for block {block_num}: {e}"
+            ))),
             Err(e) => Err(CollectError::CollectError(format!(
                 "eth_getBlockAccessList failed for block {block_num}: {e}"
             ))),
@@ -1002,7 +1027,7 @@ impl Source {
             self.provider
                 .debug_trace_transaction(ethers_tx, options)
                 .await
-                .map_err(CollectError::ProviderError)?
+                .map_err(Self::classify)?
         };
         let traces = vec![trace];
 
@@ -1188,15 +1213,37 @@ impl Source {
     }
 
     fn map_err<T>(res: ::core::result::Result<T, RpcError<TransportErrorKind>>) -> Result<T> {
-        res.map_err(|error| {
-            // 4444 is the code execution-apis reserves for history a node has pruned, on every
-            // method that reads a past block, see src/eth/block.yaml
-            if error.as_error_resp().is_some_and(|response| response.code == 4444) {
-                CollectError::DataUnavailable(format!("the node has pruned this history: {error}"))
-            } else {
-                CollectError::ProviderError(error)
+        res.map_err(Self::classify)
+    }
+
+    fn classify(error: RpcError<TransportErrorKind>) -> CollectError {
+        // 4444 is the code execution-apis reserves for history a node has pruned, on every
+        // method that reads a past block, see src/eth/block.yaml
+        if error.as_error_resp().is_some_and(|response| response.code == 4444) {
+            CollectError::DataUnavailable(format!("the node has pruned this history: {error}"))
+        } else if Self::is_too_large(&error) {
+            CollectError::TooLarge(error.to_string())
+        } else {
+            CollectError::ProviderError(error)
+        }
+    }
+
+    /// Whether the answer to a request is larger than the node or this source will handle. Asking
+    /// again gets the same answer, so a caller can only ask for less.
+    fn is_too_large(error: &RpcError<TransportErrorKind>) -> bool {
+        match error {
+            RpcError::Transport(TransportErrorKind::Custom(error)) => {
+                error.downcast_ref::<ResponseBudgetExceeded>().is_some() ||
+                    error.downcast_ref::<ResponseTooLarge>().is_some()
             }
-        })
+            // jsonrpsee's code for a response over the node's --rpc.max-response-size, and the
+            // message reth's tracer stops a trace with once it outgrows --rpc.max-trace-bytes
+            RpcError::ErrorResp(response) => {
+                response.code == -32008 ||
+                    response.message.contains("trace recorded byte limit exceeded")
+            }
+            _ => false,
+        }
     }
 }
 
@@ -1297,6 +1344,49 @@ mod tests {
         let error = source.get_block(1, BlockTransactionsKind::Hashes).await.expect_err("an error");
 
         assert!(matches!(error, CollectError::DataUnavailable(_)), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_trace_over_the_nodes_own_limits_is_too_large() {
+        let answers = [
+            serde_json::json!({ "code": -32008, "message": "Response is too big" }),
+            serde_json::json!({
+                "code": -32603,
+                "message": "internal EVM error occurred when executing transaction 0x91: fatal error: trace recorded byte limit exceeded"
+            }),
+        ];
+        for answer in answers {
+            let source = source_answering(answer.clone(), false).await;
+
+            let trace = source.trace_block(1).await.expect_err("an error");
+            let block_access_list = source.get_block_access_list(1).await.expect_err("an error");
+
+            assert!(matches!(trace, CollectError::TooLarge(_)), "{answer} gave {trace:?}");
+            assert!(
+                matches!(block_access_list, CollectError::TooLarge(_)),
+                "{answer} gave {block_access_list:?}"
+            );
+        }
+        let other = source_answering(
+            serde_json::json!({ "code": -32603, "message": "internal error" }),
+            false,
+        )
+        .await;
+        let error = other.trace_block(1).await.expect_err("an error");
+        assert!(matches!(error, CollectError::ProviderError(_)), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_response_cap_on_an_endpoint_that_cannot_take_one_is_refused() {
+        let options = SourceOptions {
+            rpc_url: "ws://127.0.0.1:1".to_string(),
+            max_response_bytes: Some(1),
+            ..Default::default()
+        };
+
+        let error = Source::connect(options).await.expect_err("an error");
+
+        assert!(matches!(error, CollectError::RPCError(_)), "got {error:?}");
     }
 
     #[tokio::test]

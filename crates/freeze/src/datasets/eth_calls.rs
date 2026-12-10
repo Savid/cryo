@@ -55,7 +55,7 @@ impl CollectByBlock for EthCalls {
             ..Default::default()
         };
         let number = request.block_number()?;
-        let output = source.call(transaction, number).await.ok().map(|x| x.to_vec());
+        let output = call_output(source.call(transaction, number).await)?.map(|x| x.to_vec());
         Ok((number as u32, request.contract()?, request.call_data()?, output))
     }
 

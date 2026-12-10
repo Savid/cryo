@@ -19,6 +19,7 @@ cryo_to_df = { version = "0.3.2", path = "./crates/to_df" }
 
 alloy = { version = "2.7", features = [
     "full",
+    "json-rpc",
     "rpc-types-trace",
     "provider-ws",
     "provider-ipc",
@@ -61,6 +62,7 @@ serde = { version = "1.0.191", features = ["derive"] }
 serde_json = "1.0.108"
 thiserror = "2.0"
 thousands = "0.2.0"
+tower = "0.5.3"
 tokio = { version = "1.33.0", features = ["macros", "rt-multi-thread", "sync"] }
 
 [profile.dev]

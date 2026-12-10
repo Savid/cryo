@@ -34,17 +34,18 @@ where
     T: Send + 'static,
 {
     let mut handles = Vec::new();
+    let budget = ResponseBudget::current();
     for rpc_params in partition.param_sets(inner_request_size)?.into_iter() {
         let sender = sender.clone();
         let source = source.clone();
         let query = query.clone();
-        let handle = task::spawn(async move {
+        let handle = task::spawn(budget::within(budget.clone(), async move {
             let result = f_request(rpc_params, source.clone(), query.clone()).await;
             match sender.send(result).await {
                 Ok(_) => Ok(()),
                 Err(_) => Err(CollectError::CollectError("tokio mpsc send failure".to_string())),
             }
-        });
+        }));
         handles.push(handle);
     }
 

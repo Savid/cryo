@@ -21,6 +21,7 @@ pub(crate) async fn parse_source(args: &Args) -> Result<Source, ParseError> {
             None => SourceOptions::default().max_concurrent_chunks,
         },
         inner_request_size: args.inner_request_size,
+        max_response_bytes: None,
     };
     Source::connect(options).await.map_err(|e| ParseError::ParseError(e.to_string()))
 }

@@ -38,6 +38,10 @@ pub mod dataframes;
 #[allow(missing_docs)]
 pub mod signatures;
 
+/// response budgets
+pub mod budget;
+pub use budget::ResponseBudget;
+
 /// error specifications
 pub mod errors;
 /// type specifications for output data formats
@@ -64,6 +68,7 @@ pub use sources::{RateLimiter, Source, SourceLabels, SourceOptions};
 // pub use summaries::{FreezeChunkSummary, FreezeSummary};
 pub use summaries::{FreezeSummary, print_all_datasets, print_dataset_info};
 
+pub(crate) use errors::call_output;
 pub use errors::{ChunkError, CollectError, FileError, FreezeError, ParseError, R, err};
 
 pub use collection::*;

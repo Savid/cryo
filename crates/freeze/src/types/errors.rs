@@ -11,6 +11,17 @@ pub fn err(message: &str) -> CollectError {
     CollectError::CollectError(message.to_string())
 }
 
+/// The output of a call, or `None` when the call failed, such as by reverting. A response over the
+/// collection's limits still fails the collection: read as a failed call, a missing answer would
+/// pass for the contract's own.
+pub(crate) fn call_output<T>(result: R<T>) -> R<Option<T>> {
+    match result {
+        Ok(output) => Ok(Some(output)),
+        Err(e @ CollectError::TooLarge(_)) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Error related to running freeze function
 #[derive(Error, Debug)]
 pub enum FreezeError {
@@ -57,6 +68,12 @@ pub enum CollectError {
     /// Data the node cannot serve, such as a block access list it never had or has pruned
     #[error("Data unavailable: {0}")]
     DataUnavailable(String),
+
+    /// A response larger than the node or the collection's limits allow, such as a trace over
+    /// the node's response size cap or more bytes than a [`crate::ResponseBudget`] holds. Asking
+    /// for the same data again gets the same answer, so only a smaller request can succeed.
+    #[error("Response too large: {0}")]
+    TooLarge(String),
 
     /// Parse error
     #[error(transparent)]

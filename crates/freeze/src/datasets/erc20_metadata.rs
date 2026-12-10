@@ -49,28 +49,22 @@ impl CollectByBlock for Erc20Metadata {
 
         // name
         let call_data = ERC20::nameCall::SELECTOR.to_vec();
-        let name = match source.call2(address, call_data, block_number).await {
-            Ok(output) => {
+        let name =
+            call_output(source.call2(address, call_data, block_number).await)?.and_then(|output| {
                 String::from_utf8(output.to_vec()).ok().map(|s| remove_control_characters(&s))
-            }
-            Err(_) => None,
-        };
+            });
 
         // symbol
         let call_data = ERC20::symbolCall::SELECTOR.to_vec();
-        let symbol = match source.call2(address, call_data, block_number).await {
-            Ok(output) => {
+        let symbol =
+            call_output(source.call2(address, call_data, block_number).await)?.and_then(|output| {
                 String::from_utf8(output.to_vec()).ok().map(|s| remove_control_characters(&s))
-            }
-            Err(_) => None,
-        };
+            });
 
         // decimals
         let call_data = ERC20::decimalsCall::SELECTOR.to_vec();
-        let decimals = match source.call2(address, call_data, block_number).await {
-            Ok(output) => bytes_to_u32(output).ok(),
-            Err(_) => None,
-        };
+        let decimals = call_output(source.call2(address, call_data, block_number).await)?
+            .and_then(|output| bytes_to_u32(output).ok());
 
         Ok((request.block_number()? as u32, request.address()?, name, symbol, decimals))
     }
